@@ -7,7 +7,8 @@ Utilies for manipulating sequencing data.
 To configure developmental branch
 
 ```bash
-git clone https://github.com/nickjhathaway/elucidator
+#--recursive also gets the cppSetupTools submodule (configure.py and setup.py fetch it too if it's missing)
+git clone --recursive -b develop https://github.com/nickjhathaway/elucidator
 cd elucidator
 ./configure.py
 ```
@@ -36,9 +37,11 @@ make
 All the aboce commands can be found within ./install.sh and can be ran all at once. This will compile elucidator in elucidator/bin/ which should be added to your path afterwards 
 
 ```bash
-git clone https://github.com/nickjhathaway/elucidator
+#--recursive also gets the cppSetupTools submodule (configure.py and setup.py fetch it too if it's missing)
+git clone --recursive -b develop https://github.com/nickjhathaway/elucidator
 cd elucidator
-./install.sh
+#number of CPUs to build with
+./install.sh 7
 
 ```
 

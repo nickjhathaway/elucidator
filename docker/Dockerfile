@@ -111,7 +111,7 @@ RUN wget -q https://github.com/quarto-dev/quarto-cli/releases/download/v1.9.38/q
 
 # elucidator — shallow clone, clean build artifacts
 RUN mkdir ~/.ssh/ && ssh-keyscan github.com >> ~/.ssh/known_hosts
-RUN git clone --depth 1 -b ${ELUCIDATOR_VERSION} https://github.com/nickjhathaway/elucidator.git /opt/elucidator
+RUN git clone --recurse-submodules --shallow-submodules --depth 1 -b ${ELUCIDATOR_VERSION} https://github.com/nickjhathaway/elucidator.git /opt/elucidator
 WORKDIR /opt/elucidator
 RUN ./setup.py --libs adapterremoval:v2.3.2 --numCores ${CPU_COUNT} --overWrite --symlinkBin && \
     # elucidator's setup.py resolves and builds the correct pinned versions of its own
