@@ -100,6 +100,8 @@ genExpRunner::genExpRunner()
 					 addFunc("reOrientCirculateGenomeToRef", reOrientCirculateGenomeToRef, false),
 					 addFunc("profileErrorsReadsToReferenceSeq", profileErrorsReadsToReferenceSeq, false),
 					 addFunc("clusterPointsIntoGroups", clusterPointsIntoGroups, true),
+					 addFunc("runPCA", runPCA, false),
+					 addFunc("runDbscan", runDbscan, false),
 
            },//
           "genExp") {}

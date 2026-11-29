@@ -128,6 +128,9 @@ class genExpRunner : public njh::progutils::ProgramRunner {
 
 	static int clusterPointsIntoGroups(const njh::progutils::CmdArgs & inputCommands);
 
+	static int runPCA(const njh::progutils::CmdArgs & inputCommands);
+	static int runDbscan(const njh::progutils::CmdArgs & inputCommands);
+
 
 	static int reOrientCirculateGenomeToRef(const njh::progutils::CmdArgs & inputCommands);
 
