@@ -22,9 +22,8 @@ int genExpRunner::runDbscan(const njh::progutils::CmdArgs & inputCommands) {
 	bool colNames = false;
 	uint32_t pairBatchSize = 100000;
 	OutOptions outOpts(bfs::path("out.tab.txt"));
-	DbscanGraph::dbscanPars dbscanPars;
-	dbscanPars.eps_ = 1;
-	dbscanPars.minEpNeighbors_ = 5;
+	//the defaults go through the constructor because the struct's eps_ carries no initializer of its own
+	DbscanGraph::dbscanPars dbscanPars(1, 5);
 	uint32_t numThreads = 1;
 	seqSetUp setUp(inputCommands);
 	setUp.processVerbose();

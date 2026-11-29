@@ -63,9 +63,11 @@ int genExpRunner::runPCA(const njh::progutils::CmdArgs & inputCommands) {
 
 	njh::stopWatch watch;
 	watch.setLapName("Reading in");
-	//reusing the matrix reader that dbscan takes, so the two eat the same format
+	//reusing the matrix reader that dbscan takes, so the two eat the same format. PCA makes no
+	//use of the dbscan parameters, but they are constructed with values rather than left default
+	//because the struct's eps_ carries no initializer of its own
 	njhUndirWeightedGraph<double,
-			std::shared_ptr<BasicPointMatrix<double>::BasicPoint>>::dbscanPars unusedPars;
+			std::shared_ptr<BasicPointMatrix<double>::BasicPoint>>::dbscanPars unusedPars(0, 0);
 	auto mat = BasicPointMatrix<double>::readInBasicMatrix(fnp, unusedPars,
 			firstColRowNames, colNames);
 	if (mat.points_.empty()) {
