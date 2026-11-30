@@ -172,7 +172,11 @@ pmo::PortableMicrohaplotypeObject genPmoFromAlleleTable(const bfs::path & allele
 			pmo::RepresentativeMicrohaplotype mhap;
 			mhap.seq_ = seq;
 			if (!cols.mhapName_.empty()) {
-				mhap.microhaplotype_name_ = mhapNameBySeqByTargetId.at(targetSeqs.first).at(seq);
+				//a blank name leaves the haplotype unnamed, so only some haplotypes need a name
+				const auto & name = mhapNameBySeqByTargetId.at(targetSeqs.first).at(seq);
+				if (!name.empty()) {
+					mhap.microhaplotype_name_ = name;
+				}
 			}
 			representatives.microhaplotypes_.emplace_back(mhap);
 		}
@@ -605,7 +609,7 @@ int PMOUtilsRunner::build_pmo_from_allele_table(const njh::progutils::CmdArgs & 
 	setUp.setOption(cols.target_, "--targetCol", "The column with the target name, these need to match the targets of --primers", false, "Allele Table");
 	setUp.setOption(cols.seq_, "--seqCol", "The column with the haplotype sequence", false, "Allele Table");
 	setUp.setOption(cols.reads_, "--readsCol", "The column with the haplotype's reads in the sample", false, "Allele Table");
-	setUp.setOption(cols.mhapName_, "--mhapNameCol", "Optional column with a name for each haplotype, needs to be the same for the same sequence of a target", false, "Allele Table");
+	setUp.setOption(cols.mhapName_, "--mhapNameCol", "Optional column with a name for each haplotype, needs to be the same for the same sequence of a target, a blank name leaves that haplotype unnamed", false, "Allele Table");
 	setUp.setOption(cols.specimen_, "--specimenCol", "Optional column with the specimen of each library sample, defaults to the library sample name", false, "Allele Table");
 	setUp.setOption(primersFnp, "--primers", "Table with a header of the panel's targets, the first three columns are target, forward primer and reverse primer, every target in it becomes a target of the panel", true, "Panel");
 	setUp.setOption(panelName, "--panelName", "Name of the panel", true, "Panel");
