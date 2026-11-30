@@ -7,6 +7,8 @@
 #include <SeekDeep/objects/TarAmpSetupUtils/PrimersAndMids.hpp>
 #include <njhseq/IO/SeqIO/SeqIO.hpp>
 #include <njhseq/readVectorManipulation/readVectorHelpers/readVecTrimmer.hpp>
+#include <cmath>
+#include <random>
 
 namespace njhseq {
 
@@ -57,6 +59,12 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	double switchPlateau = PCRSimulator::defaultSwitchPlateau;
 	double targetProductMax = PCRSimulator::defaultTargetProductMax;
 	double switchExponent = PCRSimulator::defaultSwitchExponent;
+	uint32_t defaultPcrStage1Rounds = 0;
+	double stage2Recovery = 1.0;
+	double stage1ProductMax = 0;
+	double switchRateTargetSD = 0;
+	double switchRateReactionSD = PCRSimulator::defaultSwitchRateReactionSD;
+	uint64_t switchRateSeed = 1;
 	bool keepPCRSeqs = false;
 	uint32_t chimeraBasesIn = 5;
 	uint32_t templateCap = 500000000;
@@ -72,6 +80,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	VecStr sample_set_up_mid_cols{"index", "mid"};
 	// optional, if absent --pcrRounds is used for every sample
 	std::string sample_set_up_pcr_rounds_col = "pcr_rounds";
+	std::string sample_set_up_pcr_stage1_rounds_col = "pcr_stage1_rounds";
 	bfs::path target_read_count_factor_fnp;
 	VecStr target_read_count_factor_required_cols{"target", "factor", "factor_stddev"};
 	bfs::path idFile;
@@ -89,7 +98,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	setUp.setOption(illuminaProfileDir, "--illuminaProfileDir", "Illumina Profile Dir");
 	setUp.setOption(idFile, "--idFile", "Primer MID Fnp, if it contains MIDs, samples are MID-tagged and pooled into index fastqs", true);
 	setUp.setOption(population_haps_fnp, "--population_haps_fnp", njh::pasteAsStr("population haplotype sequences file, required columns: ", njh::conToStr(population_haps_required_cols, ",")), true);
-	setUp.setOption(sample_set_up_fnp, "--sample_set_up_fnp", njh::pasteAsStr("sample setup file, required columns: ", njh::conToStr(sample_set_up_required_cols, ","), "; optional columns: ", sample_set_up_pcr_rounds_col, " (defaults to --pcrRounds), ", njh::conToStr(sample_set_up_mid_cols, ","), " (when idFile has MIDs)"), true);
+	setUp.setOption(sample_set_up_fnp, "--sample_set_up_fnp", njh::pasteAsStr("sample setup file, required columns: ", njh::conToStr(sample_set_up_required_cols, ","), "; optional columns: ", sample_set_up_pcr_rounds_col, " (defaults to --pcrRounds), ", sample_set_up_pcr_stage1_rounds_col, " (defaults to --pcrStage1Rounds), ", njh::conToStr(sample_set_up_mid_cols, ","), " (when idFile has MIDs)"), true);
 	setUp.setOption(target_read_count_factor_fnp, "--target_read_count_factor_fnp", njh::pasteAsStr("target read count factor, used to adjust read depths based on known biases, required columns: ", njh::conToStr(target_read_count_factor_required_cols, ",")), true);
 
 
@@ -111,6 +120,12 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	setUp.setOption(targetProductMax, "--targetProductMax", "Shared per-target plateau for the rounds after --initialPcrRounds: each template is copied with probability --pcrEfficiency * max(0, 1 - product / --targetProductMax), product being all strands of the target; 0 uses --templateCap (a per-haplotype cap) instead");
 	const auto templateSwitchScaling = PCRSimulator::templateSwitchScalingFromStr(templateSwitchScalingStr);
 	setUp.setOption(defaultPcrRounds, "--pcrRounds", "Number of PCR rounds, used when the sample setup file has no pcr_rounds column");
+	setUp.setOption(defaultPcrStage1Rounds, "--pcrStage1Rounds", "Two-stage PCR: rounds in the first PCR (e.g. a multiplex PCR), the rest of the rounds being a second PCR (e.g. indexing) after a cleanup; used when the sample setup file has no pcr_stage1_rounds column; 0 is one reaction. Must be at least --initialPcrRounds and less than the total rounds");
+	setUp.setOption(stage2Recovery, "--stage2Recovery", "Two-stage PCR: share of the first PCR's product carried into the second PCR, between 0-1");
+	setUp.setOption(switchRateTargetSD, "--switchRateTargetSD", "Spread of the template switch rate between targets: each target's --templateSwitchRate is multiplied by exp(sd * z - sd^2 / 2), z a standard normal fixed per target (the same in every sample), so the mean multiplier is 1; 0 is the same rate for every target");
+	setUp.setOption(switchRateReactionSD, "--switchRateReactionSD", "Spread of the template switch rate between reactions: as --switchRateTargetSD but drawn again for every sample x target, on top of the per-target multiplier; the default goes with the default --templateSwitchRate (fit together to field data), so set both if changing one; 0 gives every reaction the same rate");
+	setUp.setOption(switchRateSeed, "--switchRateSeed", "Seed for the per-target and per-reaction switch rate multipliers");
+	setUp.setOption(stage1ProductMax, "--stage1ProductMax", "Two-stage PCR: plateau for the first PCR in place of --targetProductMax (e.g. lower when its primers are diluted); 0 uses --targetProductMax");
 	setUp.setOption(initialPcrRounds, "--initialPcrRounds", "Number of Initial rounds of PCR before sampling");
 	setUp.setOption(initialPcrRoundsMapFnp, "--initialPcrRoundsTable", "Number of Initial rounds of PCR before sampling per starting template amount, columns 1)template, 2) rounds");
 	setUp.setOption(numThreads, "--numThreads", "Number of Threads to Use");
@@ -203,6 +218,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 		uint32_t starting_template_ = std::numeric_limits<uint32_t>::max();
 		uint32_t sample_total_depth_ = std::numeric_limits<uint32_t>::max();
 		uint32_t pcr_rounds_ = std::numeric_limits<uint32_t>::max();
+		uint32_t pcr_stage1_rounds_ = 0;
 		std::string index_name_; // the fastq file this sample is written to, the sample name itself when no MIDs
 		std::string mid_name_;   // empty when no MIDs
 
@@ -343,6 +359,10 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	if (hasPcrRoundsCol) {
 		sample_only_cols.emplace_back(sample_set_up_pcr_rounds_col);
 	}
+	const bool hasPcrStage1RoundsCol = sample_setup.containsColumn(sample_set_up_pcr_stage1_rounds_col);
+	if (hasPcrStage1RoundsCol) {
+		sample_only_cols.emplace_back(sample_set_up_pcr_stage1_rounds_col);
+	}
 	if (useMids && hasMidCols) {
 		addOtherVec(sample_only_cols, sample_set_up_mid_cols);
 	}
@@ -363,6 +383,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 		sim_sample.starting_template_ = njh::StrToNumConverter::stoToNum<uint32_t>(row[sample_only_info.getColPos("starting_template")]);
 		sim_sample.sample_total_depth_ = njh::StrToNumConverter::stoToNum<uint32_t>(row[sample_only_info.getColPos("sample_total_depth")]);
 		sim_sample.pcr_rounds_ = hasPcrRoundsCol ? njh::StrToNumConverter::stoToNum<uint32_t>(row[sample_only_info.getColPos(sample_set_up_pcr_rounds_col)]) : defaultPcrRounds;
+		sim_sample.pcr_stage1_rounds_ = hasPcrStage1RoundsCol ? njh::StrToNumConverter::stoToNum<uint32_t>(row[sample_only_info.getColPos(sample_set_up_pcr_stage1_rounds_col)]) : defaultPcrStage1Rounds;
 		sim_sample.index_name_ = sample_name;
 		if (useMids && hasMidCols) {
 			sim_sample.index_name_ = row[sample_only_info.getColPos("index")];
@@ -515,6 +536,8 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 		uint64_t partial_copies_{0};
 		uint32_t switch_plateau_round_{0};
 		double final_product_{0};
+		double stage1_product_{0};
+		double switch_rate_multiplier_{1};
 		uint64_t total_reads_{0};
 		uint64_t chimeric_reads_{0};
 		uint32_t chimera_seqs_{0};
@@ -560,7 +583,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 		&read_depth_biases,
 		&primers, &setUp,
 		&pcrNumThreads,
-		&intErrorRate, &pcrEfficiency, &templateSwitchRate, &templateSwitchScaling, &switchPlateau, &switchExponent, &targetProductMax, &templateCap,&noChimeras, &chimeraBasesIn,
+		&intErrorRate, &pcrEfficiency, &templateSwitchRate, &templateSwitchScaling, &switchPlateau, &switchExponent, &targetProductMax, &stage2Recovery, &stage1ProductMax, &switchRateTargetSD, &switchRateReactionSD, &switchRateSeed, &templateCap,&noChimeras, &chimeraBasesIn,
 		&initialPcrRounds, &initialPcrRoundsMap, &finalReadAmountSDFrac,
 		&population_haps_by_target,
 		&output_numbers, &output_numbers_mut,
@@ -701,11 +724,18 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 					PCRSimulator pcrSim(intErrorRate);
 					pcrSim.verbose_ = setUp.pars_.verbose_;
 					pcrSim.pcrEfficiency_ = pcrEfficiency;
-					pcrSim.templateSwitchRate_ = templateSwitchRate;
+					// lognormal multipliers with mean 1, keyed by the target (and sample for the per-reaction one) so a target's
+					// multiplier is the same in every sample and doesn't depend on the order samples are run in
+					const double switchRateMultiplier = PCRSimulator::switchRateMultiplier("target:" + target.first, switchRateTargetSD, switchRateSeed) *
+						PCRSimulator::switchRateMultiplier("reaction:" + sampleKey + ":" + target.first, switchRateReactionSD, switchRateSeed);
+					pcrSim.templateSwitchRate_ = templateSwitchRate * switchRateMultiplier;
 					pcrSim.templateSwitchScaling_ = templateSwitchScaling;
 					pcrSim.switchPlateau_ = switchPlateau;
 					pcrSim.targetProductMax_ = targetProductMax;
 					pcrSim.switchExponent_ = switchExponent;
+					pcrSim.pcrStage1Rounds_ = sim_sample.pcr_stage1_rounds_;
+					pcrSim.stage2Recovery_ = stage2Recovery;
+					pcrSim.stage1ProductMax_ = stage1ProductMax;
 					pcrSim.templateCap_ = templateCap;
 					pcrSim.noChimeras_ = noChimeras;
 					pcrSim.chimeraPad_ = chimeraBasesIn;
@@ -741,6 +771,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 					uint64_t simPartialCopies = 0;
 					uint32_t simSwitchPlateauRound = 0;
 					double simFinalProduct = 0;
+					double simStage1Product = 0;
 					if (read_depths_per_target.at(target.first) > 0 && totalGenomes > 0) {
 						njh::stopWatch simLibFastWatch;
 						auto pcrSimAmounts = pcrSim.simLibFast(seqGCounts, pcrReadsOpts, read_depths_per_target.at(target.first), sim_sample.pcr_rounds_, currentInitial, pcrNumThreads);
@@ -755,6 +786,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 						simPartialCopies = pcrSimAmounts.partialCopies_;
 						simSwitchPlateauRound = pcrSimAmounts.switchPlateauRound_;
 						simFinalProduct = pcrSimAmounts.finalProduct_;
+						simStage1Product = pcrSimAmounts.stage1Product_;
 						for (const auto & chi : pcrSimAmounts.chimeraSeqs_) {
 							source_seqs[chi.name_] = chi.seq_;
 						}
@@ -888,6 +920,8 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 						summary.partial_copies_ = simPartialCopies;
 						summary.switch_plateau_round_ = simSwitchPlateauRound;
 						summary.final_product_ = simFinalProduct;
+						summary.stage1_product_ = simStage1Product;
+						summary.switch_rate_multiplier_ = switchRateMultiplier;
 						summary.total_reads_ = total_pcr_count;
 						std::vector<ChimeraRecord> current_chimera_records;
 						auto add_source_row = [&](const std::string & source_name, const SourceStats & stats, std::vector<std::string> && chimera_cols) {
@@ -1026,7 +1060,7 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 	{
 		table sample_target_summary_tab(VecStr{
 			"index", "mid", "sample_name", "target", "haps_amplified", "starting_genomes",
-			"effective_switch_rate", "switch_plateau_round", "final_product",
+			"effective_switch_rate", "switch_plateau_round", "final_product", "stage1_product", "switch_rate_multiplier",
 			"total_reads", "chimeric_reads", "frac_chimeric", "chimera_seqs", "chimera_seqs_two_parent",
 			"reads_with_pcr_errors", "frac_reads_with_pcr_errors", "pcr_error_bases", "pcr_error_rate",
 			"reads_with_seq_errors", "frac_reads_with_seq_errors", "seq_error_bases", "seq_error_rate"
@@ -1039,6 +1073,8 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 				summary.switch_plateau_round_,
 				// all strands of the target after the last round, 0 when chimeras weren't modelled
 				summary.final_product_,
+				summary.stage1_product_,
+				summary.switch_rate_multiplier_,
 				summary.total_reads_, summary.chimeric_reads_, safe_div(summary.chimeric_reads_, summary.total_reads_),
 				summary.chimera_seqs_, summary.chimera_seqs_two_parent_,
 				summary.pcr_reads_with_errors_, safe_div(summary.pcr_reads_with_errors_, summary.total_reads_),
@@ -1138,6 +1174,12 @@ int readSimulatorRunner::simulateSpecificSamples(const njh::progutils::CmdArgs &
 		simulation_summary_tab.addRow("switch_plateau", switchPlateau);
 		simulation_summary_tab.addRow("target_product_max", targetProductMax);
 		simulation_summary_tab.addRow("switch_exponent", switchExponent);
+		simulation_summary_tab.addRow("pcr_stage1_rounds_default", defaultPcrStage1Rounds);
+		simulation_summary_tab.addRow("stage2_recovery", stage2Recovery);
+		simulation_summary_tab.addRow("stage1_product_max", stage1ProductMax);
+		simulation_summary_tab.addRow("switch_rate_target_sd", switchRateTargetSD);
+		simulation_summary_tab.addRow("switch_rate_reaction_sd", switchRateReactionSD);
+		simulation_summary_tab.addRow("switch_rate_seed", switchRateSeed);
 		simulation_summary_tab.addRow("sample_targets", all_totals.sample_targets_);
 		simulation_summary_tab.addRow("multi_hap_sample_targets", all_totals.multi_hap_sample_targets_);
 		simulation_summary_tab.addRow("total_reads", all_totals.total_reads_);

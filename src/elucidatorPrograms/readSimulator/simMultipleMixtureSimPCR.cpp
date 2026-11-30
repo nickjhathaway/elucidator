@@ -40,6 +40,8 @@ int readSimulatorRunner::simMultipleMixtureSimPCR(const njh::progutils::CmdArgs 
 	double switchPlateau = PCRSimulator::defaultSwitchPlateau;
 	double targetProductMax = PCRSimulator::defaultTargetProductMax;
 	double switchExponent = PCRSimulator::defaultSwitchExponent;
+	double switchRateReactionSD = PCRSimulator::defaultSwitchRateReactionSD;
+	uint64_t switchRateSeed = 1;
 	bool keepPCRSeqs = false;
 	uint32_t chimeraBasesIn = 5;
 	uint32_t templateCap = 500000000;
@@ -64,6 +66,8 @@ int readSimulatorRunner::simMultipleMixtureSimPCR(const njh::progutils::CmdArgs 
 	setUp.setOption(switchPlateau, "--switchPlateau", "With --templateSwitchScaling product or power, the amount of product (strands of the target) at which the switch rate reaches --templateSwitchRate");
 	setUp.setOption(switchExponent, "--switchExponent", "With --templateSwitchScaling power, the exponent of product / --switchPlateau in the switch rate; the chimera share rises with starting template about as template^switchExponent");
 	setUp.setOption(targetProductMax, "--targetProductMax", "Shared per-target plateau for the rounds after --initialPcrRounds: each template is copied with probability --pcrEfficiency * max(0, 1 - product / --targetProductMax), product being all strands of the target; 0 uses --templateCap (a per-haplotype cap) instead");
+	setUp.setOption(switchRateReactionSD, "--switchRateReactionSD", "Spread of the template switch rate between reactions: each sample x mixture's --templateSwitchRate is multiplied by exp(sd * z - sd^2 / 2), z a standard normal fixed by the sample, mixture and --switchRateSeed, so the mean multiplier is 1; the default goes with the default --templateSwitchRate (fit together to field data), so set both if changing one; 0 gives every reaction the same rate");
+	setUp.setOption(switchRateSeed, "--switchRateSeed", "Seed for the per-reaction switch rate multipliers");
 	const auto templateSwitchScaling = PCRSimulator::templateSwitchScalingFromStr(templateSwitchScalingStr);
 	setUp.setOption(defaultPcrRounds, "--pcrRounds", "Number of PCR rounds");
 	setUp.setOption(initialPcrRounds, "--initialPcrRounds", "Number of Initial rounds of PCR before sampling");
@@ -179,7 +183,7 @@ int readSimulatorRunner::simMultipleMixtureSimPCR(const njh::progutils::CmdArgs 
 	std::function<void()> simSample = [&samplesQueue,&extension,&sampleCountAtom,&fastqDirectory,
 										&lSetup,&illuminaProfileDir,&singleEnd,&refSeqs,
 										&intErrorRate, &defaultPcrRounds, &initialPcrRounds,&verbose,
-										&keepPCRSeqs, &pcrNumThreads,&pcrEfficiency,&templateSwitchRate,&templateSwitchScaling,&switchPlateau,&switchExponent,&targetProductMax,&simAmountsDir,
+										&keepPCRSeqs, &pcrNumThreads,&pcrEfficiency,&templateSwitchRate,&templateSwitchScaling,&switchPlateau,&switchExponent,&targetProductMax,&switchRateReactionSD,&switchRateSeed,&simAmountsDir,
 										&chimeraDirectory,&templateCap,&noChimeras,&chimeraBasesIn,&initialPcrRoundsMap,
 										&finalReadAmountSDFrac](){
 
@@ -281,7 +285,8 @@ int readSimulatorRunner::simMultipleMixtureSimPCR(const njh::progutils::CmdArgs 
 				PCRSimulator pcrSim(intErrorRate);
 				pcrSim.verbose_ = verbose;
 				pcrSim.pcrEfficiency_ = pcrEfficiency;
-				pcrSim.templateSwitchRate_ = templateSwitchRate;
+				pcrSim.templateSwitchRate_ = templateSwitchRate *
+					PCRSimulator::switchRateMultiplier("reaction:" + sampleKey + ":" + mixture.second->name_, switchRateReactionSD, switchRateSeed);
 				pcrSim.templateSwitchScaling_ = templateSwitchScaling;
 				pcrSim.switchPlateau_ = switchPlateau;
 				pcrSim.targetProductMax_ = targetProductMax;

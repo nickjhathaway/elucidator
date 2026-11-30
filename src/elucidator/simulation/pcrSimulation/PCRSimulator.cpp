@@ -265,6 +265,21 @@ PCRSimulator::TemplateSwitchScaling PCRSimulator::templateSwitchScalingFromStr(c
 	throw std::runtime_error{ss.str()};
 }
 
+double PCRSimulator::switchRateMultiplier(const std::string & key, const double sd, const uint64_t seed) {
+	if (sd <= 0) {
+		return 1.0;
+	}
+	// FNV-1a hash of the key, so the draw doesn't depend on thread or run order
+	uint64_t hash = 1469598103934665603ULL ^ seed;
+	for (const auto c : key) {
+		hash ^= static_cast<unsigned char>(c);
+		hash *= 1099511628211ULL;
+	}
+	std::mt19937_64 gen(hash);
+	std::normal_distribution<double> norm(0.0, 1.0);
+	return std::exp(sd * norm(gen) - sd * sd / 2.0);
+}
+
 double PCRSimulator::templateSwitchRateForProduct(const double product) const {
 	if (TemplateSwitchScaling::constant == templateSwitchScaling_ || switchPlateau_ <= 0) {
 		return templateSwitchRate_;
@@ -276,10 +291,14 @@ double PCRSimulator::templateSwitchRateForProduct(const double product) const {
 }
 
 double PCRSimulator::pcrEfficiencyForProduct(const double product) const {
-	if (targetProductMax_ <= 0) {
+	return pcrEfficiencyForProduct(product, targetProductMax_);
+}
+
+double PCRSimulator::pcrEfficiencyForProduct(const double product, const double productMax) const {
+	if (productMax <= 0) {
 		return pcrEfficiency_;
 	}
-	return pcrEfficiency_ * std::max(0.0, 1.0 - product / targetProductMax_);
+	return pcrEfficiency_ * std::max(0.0, 1.0 - product / productMax);
 }
 
 
@@ -516,6 +535,15 @@ PCRSimulator::SimHapCounts PCRSimulator::simLibFast(const std::vector<SeqGenomeC
 		ss << "initialPcrRounds should be less than pcrRounds" << std::endl;
 		ss << "pcrRounds:" << pcrRounds << std::endl;
 		ss << "initialPcrRounds:" << initialPcrRounds << std::endl;
+		throw std::runtime_error{ss.str()};
+	}
+	if (pcrStage1Rounds_ > 0 && (pcrStage1Rounds_ < initialPcrRounds || pcrStage1Rounds_ >= pcrRounds)) {
+		std::stringstream ss;
+		ss << "Error in " << __PRETTY_FUNCTION__ << std::endl;
+		ss << "with a two-stage PCR the first PCR's rounds should be at least initialPcrRounds and less than pcrRounds" << std::endl;
+		ss << "pcrStage1Rounds:" << pcrStage1Rounds_ << std::endl;
+		ss << "initialPcrRounds:" << initialPcrRounds << std::endl;
+		ss << "pcrRounds:" << pcrRounds << std::endl;
 		throw std::runtime_error{ss.str()};
 	}
 	//auto finalPerfectAmount = static_cast<uint64_t>(startingTemplate * std::pow(2, pcrRounds));
@@ -926,11 +954,35 @@ PCRSimulator::SimHapCounts PCRSimulator::simLibFast(const std::vector<SeqGenomeC
 					//the initial rounds are
 					std::unordered_map<std::string, std::map<uint32_t, double>> latePartialsByRound;
 					//partials from the initial rounds were already turned into chimeras above and aren't drawn again
-					const std::unordered_map<std::string, uint64_t> initialPartialTotalAmount = partialTotalAmount;
+					std::unordered_map<std::string, uint64_t> initialPartialTotalAmount = partialTotalAmount;
 					for (auto round: iter::range<uint32_t>(initialPcrRounds + 1, pcrRounds + 1)) {
+						const bool inStage1 = pcrStage1Rounds_ > 0 && round <= pcrStage1Rounds_;
+						if (pcrStage1Rounds_ > 0 && pcrStage1Rounds_ + 1 == round) {
+							//cleanup between the two PCRs: only stage2Recovery_ of every strand goes on to the second PCR
+							ret.stage1Product_ = targetProduct();
+							auto recover = [this](uint64_t amount) -> uint64_t {
+								return static_cast<uint64_t>(std::llround(static_cast<double>(amount) * stage2Recovery_));
+							};
+							for (auto& amount: finishedAmount) {
+								amount.second = recover(amount.second);
+							}
+							for (auto& amount: partialTotalAmount) {
+								amount.second = recover(amount.second);
+							}
+							for (auto& amount: initialPartialTotalAmount) {
+								amount.second = recover(amount.second);
+							}
+							for (auto& hapRounds: latePartialsByRound) {
+								for (auto& roundAmount: hapRounds.second) {
+									roundAmount.second *= stage2Recovery_;
+								}
+							}
+						}
 						const double switchRate = roundSwitchRate(round);
-						//shared per-target plateau (targetProductMax_), from the product at the start of the round, the same for every haplotype
-						const double efficiency = pcrEfficiencyForProduct(targetProduct());
+						//shared per-target plateau (targetProductMax_, or stage1ProductMax_ in the first of two PCRs), from the product at the
+						//start of the round, the same for every haplotype
+						const double efficiency = pcrEfficiencyForProduct(targetProduct(),
+							inStage1 && stage1ProductMax_ > 0 ? stage1ProductMax_ : targetProductMax_);
 						for (const auto& seqSampled: seqsSampled) {
 							const auto& name = seqSampled.seqBase_.name_;
 							uint64_t finished = 0;
