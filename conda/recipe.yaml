@@ -68,6 +68,7 @@ tests:
       - elucidator
       - SeekDeep
       - PathWeaver
+      - MIPWrangler
       - printf '>s1\nACGTACGTTTGACCATGACG\n>s2\nACGTACGTTTGACCATGACGTT\n' > tiny.fasta
       - test "$(elucidator countSeqs --fasta tiny.fasta)" = "2"
       - elucidator shearSimIlluminaAlign --help 2>&1 | grep -q "$CONDA_PREFIX/share/elucidator/external/local/elucidator/.*/etc/illumina_profiles"

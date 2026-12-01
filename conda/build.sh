@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds elucidator and its dependencies with setup.py into $PREFIX/share/elucidator,
-# trims what isn't needed at runtime, and links the elucidator, SeekDeep and PathWeaver
+# trims what isn't needed at runtime, and links the elucidator, SeekDeep, PathWeaver and MIPWrangler
 # executables into $PREFIX/bin.
 set -euxo pipefail
 
@@ -62,7 +62,7 @@ fi
 
 # put only the njh tools on PATH
 mkdir -p "${PREFIX}/bin"
-for tool in elucidator SeekDeep PathWeaver; do
+for tool in elucidator SeekDeep PathWeaver MIPWrangler; do
   for exe in external/local/"${tool}"/*/"${tool}"/bin/*; do
     [ -f "${exe}" ] && [ -x "${exe}" ] || continue
     ln -sf "../share/elucidator/${exe}" "${PREFIX}/bin/$(basename "${exe}")"

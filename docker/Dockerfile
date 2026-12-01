@@ -115,11 +115,11 @@ RUN git clone --recurse-submodules --shallow-submodules --depth 1 -b ${ELUCIDATO
 WORKDIR /opt/elucidator
 RUN ./setup.py --libs adapterremoval:v2.3.2 --numCores ${CPU_COUNT} --overWrite --symlinkBin && \
     # elucidator's setup.py resolves and builds the correct pinned versions of its own
-    # deps (bamtools, njhcpp, njhseq, seqServer, SeekDeep, PathWeaver, ...), so installing
+    # deps (bamtools, njhcpp, njhseq, seqServer, SeekDeep, PathWeaver, MIPWrangler, ...), so installing
     # them explicitly here would clone/build the wrong (develop) versions for a tagged build
     ./setup.py --libs elucidator:${ELUCIDATOR_VERSION} --numCores ${CPU_COUNT} --overWrite && \
     # --symlinkBin only links the single tool it's building; instead link every built tool's
-    # binaries (elucidator, SeekDeep, PathWeaver, deps) into one dir on PATH. All tools install
+    # binaries (elucidator, SeekDeep, PathWeaver, MIPWrangler, deps) into one dir on PATH. All tools install
     # their binaries under external/local/<tool>/<version>/<build>/bin/
     mkdir -p /opt/elucidator/bin && \
     find -L /opt/elucidator/external/local/*/*/*/bin/ -maxdepth 1 -type f -executable \
