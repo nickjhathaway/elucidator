@@ -15,7 +15,7 @@ from utils import Utils
 from genFuncs import genHelper
 def main():
     name = "elucidator"
-    libs = "hts:1.25,seekdeep:develop,pathweaver:develop"
+    libs = "hts:1.25,seekdeep:develop,pathweaver:develop,mipwrangler:develop"
     args = genHelper.parseNjhConfigureArgs()
     cmd = genHelper.mkConfigCmd(name, libs, sys.argv)
     Utils.run(cmd)
