@@ -68,6 +68,7 @@
 #include <SeekDeepPrograms.h>
 #include <TwoBitPrograms.h>
 #include <PathWeaverPrograms.h>
+#include <mipsterPrograms.h>
 #include <njhseq/ProgramRunners.h>
 
 namespace njhseq {
@@ -93,6 +94,7 @@ elucidatorRunner::elucidatorRunner() :
 					addRing<geneExpRunner>(),        addRing<SeqServerRunner>(),
 					addRing<SeekDeepRunner>(),       addRing<TwoBit::TwoBitRunner>(),
 					addRing<PathWeaverRunner>(),
+					addRing<mipsterRunner>(),
 					addRing<repelinRunner>(),        addRing<ampliconAnalysisRunner>(),
 					addRing<readSimulatorRunner>(),  addRing<graphicsUtilsRunner>(),
 					addRing<miscRunner>(),           addRing<printInfoRunner>(),
