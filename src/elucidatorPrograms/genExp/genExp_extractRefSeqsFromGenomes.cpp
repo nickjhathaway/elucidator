@@ -48,6 +48,8 @@ int genExpRunner::bioIndexGenomes(const njh::progutils::CmdArgs & inputCommands)
 	setUp.setOption(primaryGenome, "--primaryGenome", "Name of the primary genome, should be in --genomeDir");
 	bfs::path genomeFnp = njh::files::make_path(genomeDir, njh::appendAsNeededRet(primaryGenome, ".fasta"));
 	setUp.setOption(selectedGenomes, "--selectedGenomes", "Name of the other genomes in --genomeDir to be read in, leave blank to just do all fastas");
+	std::string minimap2IndexArgs = "-x sr";
+	setUp.setOption(minimap2IndexArgs, "--minimap2IndexArgs", "Options for `minimap2 -d`. The index keeps the k/w of this preset whatever -x it is later mapped with, so match the reads, e.g. =\"-x map-ont\" for nanopore or =\"-k15 -w10\" for minimap2's plain -d defaults; give it with = since the value starts with a dash");
 	setUp.finishSetUp(std::cout);
 	auto fastaFiles = njh::files::gatherFiles(genomeDir, ".fasta", false);
 	if(fastaFiles.empty()){
@@ -61,6 +63,7 @@ int genExpRunner::bioIndexGenomes(const njh::progutils::CmdArgs & inputCommands)
 	//set threads;
 	gMapper->pars_.numThreads_ = numThreads;
 	gMapper->pars_.verbose_ = setUp.pars_.verbose_;
+	gMapper->pars_.minimap2IndexArgs_ = minimap2IndexArgs;
 	//set up selected genomes
 	gMapper->setSelectedGenomes(selectedGenomes);
 	gMapper->loadInGenomes();
@@ -78,6 +81,8 @@ int genExpRunner::bioIndexGenome(const njh::progutils::CmdArgs & inputCommands){
 	setUp.processDebug();
   setUp.setOption(genomeFnp, "--genomeFnp", "the file name path to the genome", true);
   setUp.setOption(numThreads, "--numThreads", "Number of Threads", njh::progutils::ProgramSetUp::CheckCase::GTEQ1);
+  std::string minimap2IndexArgs = "-x sr";
+  setUp.setOption(minimap2IndexArgs, "--minimap2IndexArgs", "Options for `minimap2 -d`. The index keeps the k/w of this preset whatever -x it is later mapped with, so match the reads, e.g. =\"-x map-ont\" for nanopore or =\"-k15 -w10\" for minimap2's plain -d defaults; give it with = since the value starts with a dash");
   setUp.finishSetUp(std::cout);
 
 
@@ -122,8 +127,9 @@ int genExpRunner::bioIndexGenome(const njh::progutils::CmdArgs & inputCommands){
 
 	njh::concurrent::LockableQueue<std::string> programsQueue(programs);
 
-	std::function<void()> runIndex = [&programsQueue, &setUp, &genomeFnp](){
+	std::function<void()> runIndex = [&programsQueue, &setUp, &genomeFnp, &minimap2IndexArgs](){
 	  BioCmdsUtils bioRunner(setUp.pars_.verbose_);
+	  bioRunner.minimap2IndexArgs_ = minimap2IndexArgs;
 	  std::string program;
 		std::vector<njh::sys::RunOutput> run_results;
     while (programsQueue.getVal(program)) {
