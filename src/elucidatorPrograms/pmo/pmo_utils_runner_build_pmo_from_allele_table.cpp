@@ -237,6 +237,7 @@ struct AddVariantCallsFromDirResults {
 	uint32_t proteinVariants_{0};
 	uint32_t seqVariants_{0};
 	uint32_t codonsWithoutAlt_{0}; /**< protein variants whose haplotype codon couldn't be worked out from the tables*/
+	uint32_t stopCodonVariantsSkipped_{0}; /**< protein variants left out because the reference or haplotype amino acid is a stop codon (*)*/
 };
 
 /**@brief One base of a codon from geneInfos/gene_<transcript>_basePositions.tab.txt
@@ -512,6 +513,11 @@ AddVariantCallsFromDirResults addVariantCallsFromDir(pmo::PortableMicrohaplotype
 						const char refAA = aaTyped.front();
 						const uint32_t pos = njh::StrToNumConverter::stoToNum<uint32_t>(aaTyped.substr(1, numEnd - 1));
 						const char altAA = std::string::npos == numEnd ? refAA : aaTyped[numEnd];
+						//for now stop codons are left out, the PMO schema's ref_seq/alt_seq (^[A-z-]+$) doesn't allow *
+						if ('*' == refAA || '*' == altAA) {
+							++ret.stopCodonVariantsSkipped_;
+							continue;
+						}
 
 						pmo::ProteinVariant variant;
 						variant.protein_location_ = genLocation(transcript, pos, pos, std::string(1, refAA), std::string(1, altAA), std::nullopt);
@@ -668,6 +674,9 @@ int PMOUtilsRunner::build_pmo_from_allele_table(const njh::progutils::CmdArgs & 
 		std::cout << "protein variants: " << results.proteinVariants_ << ", sequence variants: " << results.seqVariants_ << std::endl;
 		if (!results.targetsWithoutCalls_.empty()) {
 			std::cerr << results.targetsWithoutCalls_.size() << " targets have no variant calls in " << variantCallsDir << ": " << njh::conToStr(results.targetsWithoutCalls_, ",") << std::endl;
+		}
+		if (results.stopCodonVariantsSkipped_ > 0) {
+			std::cerr << results.stopCodonVariantsSkipped_ << " protein variants with a stop codon (*) were left out, the PMO schema doesn't allow * in ref_seq/alt_seq" << std::endl;
 		}
 		if (results.codonsWithoutAlt_ > 0) {
 			std::cerr << results.codonsWithoutAlt_ << " protein variants have no haplotype codon, it couldn't be worked out from the tables" << std::endl;
