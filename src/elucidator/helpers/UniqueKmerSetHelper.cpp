@@ -28,56 +28,47 @@ std::shared_ptr<const UniqueKmerSetHelper::InvertedKmerIndex> UniqueKmerSetHelpe
 	return nullptr;
 }
 
-void UniqueKmerSetHelper::countReadKmers(const std::string & seq, uint32_t klen, bool includeRevComp,
-		const SimpleKmerHash & hasher, std::unordered_map<uint64_t, uint64_t> & kmerCounts) {
+void UniqueKmerSetHelper::countReadKmers(const std::string & seq, uint32_t klen, bool includeRevComp, std::unordered_map<uint64_t, uint64_t> & kmerCounts) {
 	if (seq.size() <= klen) {
 		return;
 	}
-	for (uint32_t pos = 0; pos < seq.size() - klen + 1; ++pos) {
-		++kmerCounts[hasher.hash(seq, pos, klen)];
-	}
+	const TwoBitKmerEncoder hasher(klen);
+	hasher.forEachKmer(seq, [&kmerCounts](size_t, uint64_t fwd, uint64_t) {
+		++kmerCounts[fwd];
+	});
 	if (includeRevComp) {
-		for (uint32_t pos = 0; pos < seq.size() - klen + 1; ++pos) {
-			++kmerCounts[hasher.revCompHash(seq, pos, klen)];
-		}
+		hasher.forEachKmer(seq, [&kmerCounts](size_t, uint64_t, uint64_t rev) {
+			++kmerCounts[rev];
+		});
 	}
 }
 
-void UniqueKmerSetHelper::countPairedReadKmers(const PairedRead & pseq, uint32_t klen, bool includeRevComp,
-		const SimpleKmerHash & hasher, std::unordered_map<uint64_t, uint64_t> & kmerCounts) {
+void UniqueKmerSetHelper::countPairedReadKmers(const PairedRead & pseq, uint32_t klen, bool includeRevComp, std::unordered_map<uint64_t, uint64_t> & kmerCounts) {
 	const auto & first = pseq.seqBase_.seq_;
 	const auto & mate = pseq.mateSeqBase_.seq_;
+	const TwoBitKmerEncoder hasher(klen);
 	std::unordered_set<uint64_t> kmersInFirstMate;
-	if (first.size() > klen) {
-		for (uint32_t pos = 0; pos < first.size() - klen + 1; ++pos) {
-			const auto hash = hasher.hash(first, pos, klen);
-			kmersInFirstMate.emplace(hash);
+	auto addFirst = [&kmersInFirstMate, &kmerCounts](uint64_t hash) {
+		kmersInFirstMate.emplace(hash);
+		++kmerCounts[hash];
+	};
+	auto addMate = [&kmersInFirstMate, &kmerCounts](uint64_t hash) {
+		if (!njh::in(hash, kmersInFirstMate)) {
 			++kmerCounts[hash];
 		}
+	};
+	if (first.size() > klen) {
+		hasher.forEachKmer(first, [&addFirst](size_t, uint64_t fwd, uint64_t) { addFirst(fwd); });
 	}
 	if (mate.size() > klen) {
-		for (uint32_t pos = 0; pos < mate.size() - klen + 1; ++pos) {
-			const auto hash = hasher.hash(mate, pos, klen);
-			if (!njh::in(hash, kmersInFirstMate)) {
-				++kmerCounts[hash];
-			}
-		}
+		hasher.forEachKmer(mate, [&addMate](size_t, uint64_t fwd, uint64_t) { addMate(fwd); });
 	}
 	if (includeRevComp) {
 		if (first.size() > klen) {
-			for (uint32_t pos = 0; pos < first.size() - klen + 1; ++pos) {
-				const auto hash = hasher.revCompHash(first, pos, klen);
-				kmersInFirstMate.emplace(hash);
-				++kmerCounts[hash];
-			}
+			hasher.forEachKmer(first, [&addFirst](size_t, uint64_t, uint64_t rev) { addFirst(rev); });
 		}
 		if (mate.size() > klen) {
-			for (uint32_t pos = 0; pos < mate.size() - klen + 1; ++pos) {
-				const auto hash = hasher.revCompHash(mate, pos, klen);
-				if (!njh::in(hash, kmersInFirstMate)) {
-					++kmerCounts[hash];
-				}
-			}
+			hasher.forEachKmer(mate, [&addMate](size_t, uint64_t, uint64_t rev) { addMate(rev); });
 		}
 	}
 }
@@ -557,7 +548,7 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 				const VecStr &kmerSets,
 				const ProcessReadForExtractingPars &extractingPars) {
 	std::unordered_map<std::string, std::unordered_map<uint64_t, uint32_t>> rawKmersPerInput;
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(extractingPars.compPars.klen);
 
 	for (const auto &kmerSetName: kmerSets) {
 		{//paired in
@@ -571,14 +562,12 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 				extractedReader.openIn();
 				while (extractedReader.readNextRead(pseq)) {
 					if(len(pseq.seqBase_.seq_) >= extractingPars.compPars.klen){
-						for (uint32_t pos = 0; pos < len(pseq.seqBase_.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-							++rawKmersPerInput[kmerSetName][hasher.hash(pseq.seqBase_.seq_.substr(pos, extractingPars.compPars.klen))];
-						}
+						auto & counts = rawKmersPerInput[kmerSetName];
+						hasher.forEachKmer(pseq.seqBase_.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 					}
 					if(len(pseq.mateSeqBase_.seq_) >= extractingPars.compPars.klen){
-						for (uint32_t pos = 0; pos < len(pseq.mateSeqBase_.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-							++rawKmersPerInput[kmerSetName][hasher.hash(pseq.mateSeqBase_.seq_.substr(pos, extractingPars.compPars.klen))];
-						}
+						auto & counts = rawKmersPerInput[kmerSetName];
+						hasher.forEachKmer(pseq.mateSeqBase_.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 					}
 				}
 			}
@@ -594,9 +583,8 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 
 				while (extractedReader.readNextRead(seq)) {
 					if(len(seq.seq_) >= extractingPars.compPars.klen){
-						for (uint32_t pos = 0; pos < len(seq.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-							++rawKmersPerInput[kmerSetName][hasher.hash(seq.seq_.substr(pos, extractingPars.compPars.klen))];
-						}
+						auto & counts = rawKmersPerInput[kmerSetName];
+						hasher.forEachKmer(seq.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 					}
 				}
 			}
@@ -612,7 +600,7 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 				const ProcessReadForExtractingPars &extractingPars,
 				const std::unordered_map<std::string, UniqueKmerSetHelper::FilePositons> & positionAfterLastIteration) {
 	std::unordered_map<std::string, std::unordered_map<uint64_t, uint32_t>> rawKmersPerInput;
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(extractingPars.compPars.klen);
 
 	for (const auto &kmerSetName: kmerSets) {
 		{//paired in
@@ -637,14 +625,12 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 					}
 					while (extractedReader.readNextRead(pseq)) {
 						if(len(pseq.seqBase_.seq_) >= extractingPars.compPars.klen){
-							for (uint32_t pos = 0; pos < len(pseq.seqBase_.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-								++rawKmersPerInput[kmerSetName][hasher.hash(pseq.seqBase_.seq_.substr(pos, extractingPars.compPars.klen))];
-							}
+							auto & counts = rawKmersPerInput[kmerSetName];
+							hasher.forEachKmer(pseq.seqBase_.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 						}
 						if(len(pseq.mateSeqBase_.seq_) >= extractingPars.compPars.klen){
-							for (uint32_t pos = 0; pos < len(pseq.mateSeqBase_.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-								++rawKmersPerInput[kmerSetName][hasher.hash(pseq.mateSeqBase_.seq_.substr(pos, extractingPars.compPars.klen))];
-							}
+							auto & counts = rawKmersPerInput[kmerSetName];
+							hasher.forEachKmer(pseq.mateSeqBase_.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 						}
 					}
 				}
@@ -670,9 +656,8 @@ UniqueKmerSetHelper::readInNewKmersFromExtractedReads(
 					}
 					while (extractedReader.readNextRead(seq)) {
 						if(len(seq.seq_) >= extractingPars.compPars.klen){
-							for (uint32_t pos = 0; pos < len(seq.seq_) - extractingPars.compPars.klen + 1; ++pos) {
-								++rawKmersPerInput[kmerSetName][hasher.hash(seq.seq_.substr(pos, extractingPars.compPars.klen))];
-							}
+							auto & counts = rawKmersPerInput[kmerSetName];
+							hasher.forEachKmer(seq.seq_, [&counts](size_t, uint64_t fwd, uint64_t) { ++counts[fwd]; });
 						}
 					}
 				}
@@ -692,15 +677,9 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				std::unordered_set<uint64_t> &nonUniqueKmersPerSet) {
 
 	std::unordered_map<std::string, std::unordered_set<uint64_t>> outputUniqueKmersPerSet;
-	SimpleKmerHash hasher;
-	//have to adjust for the fact we are going to just use the unhashed num string;
-	std::vector<char> newAllowableCharacters;
-	newAllowableCharacters.reserve(extractingPars.compPars.allowableCharacters_.size());
-	for (const auto c: extractingPars.compPars.allowableCharacters_) {
-		newAllowableCharacters.push_back(hasher.hashBase(c));
-	}
-	std::function<bool(const std::string&)> hashedSeqCheck = [&newAllowableCharacters](const std::string & k){
-		return std::all_of(k.begin(), k.end(), [&newAllowableCharacters](char base){return njh::in(base, newAllowableCharacters);});
+	const TwoBitKmerEncoder hasher(extractingPars.compPars.klen);
+	std::function<bool(const std::string&)> hashedSeqCheck = [&extractingPars](const std::string & k){
+		return std::all_of(k.begin(), k.end(), [&extractingPars](char base){return njh::in(base, extractingPars.compPars.allowableCharacters_);});
 	};
 
 	for (const auto &finalNewKmerSet: rawKmersPerInput) {
@@ -715,7 +694,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				for (const auto &set: uniqueKmersPerSet) {
 					if (set.first == finalNewKmerSet.first) {
 						//for uniqueness filtering need to make sure the rev comp from the same set isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -727,12 +706,12 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 						if (njh::in(finalNewKmer.first, set.second)) {
 							pass = false;
 							nonUniqueKmersPerSet.emplace(finalNewKmer.first);
-							auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+							auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
 							break;
 						}
 						//for uniqueness filtering need to make sure the rev comp isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -746,7 +725,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				for (const auto &set: rawKmersPerInput) {
 					if (set.first == finalNewKmerSet.first) {
 						//for uniqueness filtering need to make sure the rev comp from the same set isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -758,12 +737,12 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 						if (njh::in(finalNewKmer.first, set.second)) {
 							pass = false;
 							nonUniqueKmersPerSet.emplace(finalNewKmer.first);
-							auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+							auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
 							break;
 						}
 						//for uniqueness filtering need to make sure the rev comp isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -775,7 +754,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				}
 			}
 			if (pass) {
-				auto k = estd::to_string(finalNewKmer.first);
+				auto k = hasher.decode(finalNewKmer.first);
 				if (hashedSeqCheck(k) && kmerInfo(k, extractingPars.compPars.kmerLengthForEntropyCalc_, false).computeKmerEntropy() > extractingPars.compPars.entropyFilter_) {
 					outputUniqueKmersPerSet[finalNewKmerSet.first].emplace(finalNewKmer.first);
 				}
@@ -803,7 +782,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 			// 		pass = false;
 			// 		break;
 			// 	}
-			// 	auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalKmer));
+			// 	auto revCompKmerHash = hasher.revComp(finalKmer);
 			// 	if(njh::in(revCompKmerHash, set.second)){
 			// 		pass = false;
 			// 		nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -826,7 +805,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				const ProcessReadForExtractingPars &extractingPars,
 				const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 				std::unordered_set<uint64_t> &nonUniqueKmersPerSet) {
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(extractingPars.compPars.klen);
 	std::unordered_map<std::string, std::unordered_set<uint64_t>> outputUniqueKmersPerSet;
 	for (const auto &finalNewKmerSet: rawKmersPerInput) {
 		for (const auto finalNewKmer: finalNewKmerSet.second) {
@@ -840,7 +819,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				for (const auto &set: uniqueKmersPerSet) {
 					if (set.first == finalNewKmerSet.first) {
 						//for uniqueness filtering need to make sure the rev comp from the same set isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -852,12 +831,12 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 						if (njh::in(finalNewKmer.first, set.second)) {
 							pass = false;
 							nonUniqueKmersPerSet.emplace(finalNewKmer.first);
-							auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+							auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
 							break;
 						}
 						//for uniqueness filtering need to make sure the rev comp isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -871,7 +850,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 				for (const auto &set: rawKmersPerInput) {
 					if (set.first == finalNewKmerSet.first) {
 						//for uniqueness filtering need to make sure the rev comp from the same set isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -883,12 +862,12 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 						if (njh::in(finalNewKmer.first, set.second)) {
 							pass = false;
 							nonUniqueKmersPerSet.emplace(finalNewKmer.first);
-							auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+							auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
 							break;
 						}
 						//for uniqueness filtering need to make sure the rev comp isn't also in there
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalNewKmer.first));
+						auto revCompKmerHash = hasher.revComp(finalNewKmer.first);
 						if(njh::in(revCompKmerHash, set.second)){
 							pass = false;
 							nonUniqueKmersPerSet.emplace(revCompKmerHash);
@@ -922,7 +901,7 @@ std::unordered_map<std::string, std::unordered_set<uint64_t>> UniqueKmerSetHelpe
 			// 		pass = false;
 			// 		break;
 			// 	}
-			// 	auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(finalKmer));
+			// 	auto revCompKmerHash = hasher.revComp(finalKmer);
 			// 	if(njh::in(revCompKmerHash, set.second)){
 			// 		pass = false;
 			// 		nonUniqueKmersPerSet.emplace(revCompKmerHash);

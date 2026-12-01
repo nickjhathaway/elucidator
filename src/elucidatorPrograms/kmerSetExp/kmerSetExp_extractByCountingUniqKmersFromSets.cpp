@@ -88,16 +88,13 @@ int kmerSetExpRunner::countingUniqKmersFromSetsPerRead(const njh::progutils::Cmd
 		SeqInput reader(setUp.pars_.ioOptions_);
 		reader.openIn();
 		readInComp = [&reader, &uniqueKmersPerSet,&compPars,&out,&outMut]() {
-			SimpleKmerHash hasher;
 			PairedRead pseq;
 			while(reader.readNextReadLock(pseq)){
 				if(compPars.pairsSeparate){
-					auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, compPars,
-																																				 hasher);
+					auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, compPars);
 					pseq.seqBase_.name_.append("_firstMate");
 					auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-																																					compPars,
-																																					hasher);
+																																					compPars);
 					pseq.mateSeqBase_.name_.append("_secondMate");
 					{
 						std::lock_guard<std::mutex> lockGuard(outMut);
@@ -105,7 +102,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsPerRead(const njh::progutils::Cmd
 						compResSecondMate.writeOutput(out,pseq.mateSeqBase_,uniqueKmersPerSet, compPars);
 					}
 				}else{
-					auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, compPars, hasher);
+					auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, compPars);
 					{
 						std::lock_guard<std::mutex> lockGuard(outMut);
 						compRes.writeOutput(out,pseq.seqBase_,uniqueKmersPerSet, compPars);
@@ -119,10 +116,9 @@ int kmerSetExpRunner::countingUniqKmersFromSetsPerRead(const njh::progutils::Cmd
 		SeqInput reader(singlesOption);
 		reader.openIn();
 		readInComp = [&reader, &uniqueKmersPerSet, &compPars, &out, &outMut]() {
-			SimpleKmerHash hasher;
 			seqInfo seq;
 			while (reader.readNextReadLock(seq)) {
-				auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, compPars, hasher);
+				auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, compPars);
 				{
 					std::lock_guard<std::mutex> lockGuard(outMut);
 					compRes.writeOutput(out, seq, uniqueKmersPerSet, compPars);
@@ -165,7 +161,6 @@ std::shared_ptr<const std::unordered_map<std::string, std::shared_ptr<njhseq::St
 buildStrandBiasCorrectorsPerSet(const SeqIOOptions & pairedOpts, const SeqIOOptions & singlesOpts,
 		const std::unordered_map<std::string, std::unordered_set<uint64_t>> & uniqueKmersPerSet,
 		UniqueKmerSetHelper::ProcessReadForExtractingPars extractingPars,
-		const SimpleKmerHash & hasher,
 		const njhseq::StrandBiasKmerCorrectionPars & sbPars,
 		uint32_t maxReadsPerSet,
 		std::ostream & logOut) {
@@ -196,8 +191,8 @@ buildStrandBiasCorrectorsPerSet(const SeqIOOptions & pairedOpts, const SeqIOOpti
 		PairedRead pseq;
 		uint64_t fragment = 0;
 		while (reader.readNextRead(pseq)) {
-			auto first = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, extractingPars.compPars, hasher);
-			auto second = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars.compPars, hasher);
+			auto first = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, extractingPars.compPars);
+			auto second = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars.compPars);
 			//compareReadToSets has already flipped each mate into its winning set's orientation
 			keep(first.winnerSet, pseq.seqBase_, first.winnerRevComp, fragment);
 			keep(second.winnerSet, pseq.mateSeqBase_, !second.winnerRevComp, fragment);
@@ -209,7 +204,7 @@ buildStrandBiasCorrectorsPerSet(const SeqIOOptions & pairedOpts, const SeqIOOpti
 		reader.openIn();
 		seqInfo seq;
 		while (reader.readNextRead(seq)) {
-			auto res = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+			auto res = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 			const bool secondMate = njh::endsWith(seq.name_, "_secondMate");
 			keep(res.winnerSet, seq, secondMate ? !res.winnerRevComp : res.winnerRevComp, std::numeric_limits<uint64_t>::max());
 		}
@@ -613,7 +608,6 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 								&mut, &extractingPars, &initialSeqOut, &initialCounts
 
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
@@ -621,18 +615,18 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
 						if(firstMatePassQcCheck && secondMatePassQcCheck) {
 							UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet,
-																							extractingPars, hasher, initialSeqOut,
+																							extractingPars, initialSeqOut,
 																							currentCounts
 																							);
 						} else if(firstMatePassQcCheck) {
 							pseq.seqBase_.name_.append("_firstMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, initialSeqOut,
+																		extractingPars, initialSeqOut,
 																		currentCounts);
 						} else if(secondMatePassQcCheck) {
 							pseq.mateSeqBase_.name_.append("_secondMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, initialSeqOut,
+																		extractingPars, initialSeqOut,
 																		currentCounts);
 						}
 					}
@@ -646,7 +640,6 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 								&mut, &extractingPars, &initialSeqOut, &initialCounts
 
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
@@ -654,18 +647,18 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
 			      if(firstMatePassQcCheck && secondMatePassQcCheck) {
 				      UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet,
-																							extractingPars, hasher, initialSeqOut,
+																							extractingPars, initialSeqOut,
 																							currentCounts
 																							);
 			      } else if(firstMatePassQcCheck) {
 			      	pseq.seqBase_.name_.append("_firstMate");
 			      	UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, initialSeqOut,
+																		extractingPars, initialSeqOut,
 																		currentCounts);
 			      } else if(secondMatePassQcCheck) {
 			      	pseq.mateSeqBase_.name_.append("_secondMate");
 			      	UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, initialSeqOut,
+																		extractingPars, initialSeqOut,
 																		currentCounts);
 			      }
 					}
@@ -685,13 +678,12 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 
 //							, &testReads
 			]() {
-				SimpleKmerHash hasher;
 				seqInfo seq;
 				UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 				while (reader.readNextReadLock(seq)) {
 					if(UniqueKmerSetHelper::readPassesQCChecks(seq,extractingPars,currentCounts)) {
 						UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet,
-																								extractingPars, hasher, initialSeqOut,
+																								extractingPars, initialSeqOut,
 																								currentCounts);
 					}
 				}
@@ -896,12 +888,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 									&mut, &extractingParsForFiltering, &filteringSeqOut, &initialCounts,
 									&iterNumber,&keep,&filter
 					]() {
-						SimpleKmerHash hasher;
 						PairedRead pseq;
 						UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 						while (reader.readNextReadLock(pseq)) {
 							UniqueKmerSetHelper::processReadForFilteringPairsSeparate(pseq, uniqueKmersPerSet,
-																																				extractingParsForFiltering, hasher, filteringSeqOut,
+																																				extractingParsForFiltering, filteringSeqOut,
 																																				 currentCounts,
 																																				 njh::pasteAsStr(iterNumber),
 																																				 filter,
@@ -917,12 +908,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 									&mut, &extractingParsForFiltering, &filteringSeqOut, &initialCounts,
 									&iterNumber,&keep,&filter
 					]() {
-						SimpleKmerHash hasher;
 						PairedRead pseq;
 						UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 						while (reader.readNextReadLock(pseq)) {
 							UniqueKmerSetHelper::processReadForFilteringPairsTogether(pseq, uniqueKmersPerSet,
-																																				extractingParsForFiltering, hasher, filteringSeqOut,
+																																				extractingParsForFiltering, filteringSeqOut,
 																																				 currentCounts,
 																																				 njh::pasteAsStr(iterNumber),
 																																				filter,
@@ -946,12 +936,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 				std::function<void()> readInComp = [&reader, &uniqueKmersPerSet,
 								&mut, &extractingParsForFiltering, &filteringSeqOut, &initialCounts
 								, &iterNumber,&keep,&filter]() {
-					SimpleKmerHash hasher;
 					seqInfo seq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(seq)) {
 						UniqueKmerSetHelper::processReadForFiltering(seq, uniqueKmersPerSet,
-																												 extractingParsForFiltering, hasher, filteringSeqOut,
+																												 extractingParsForFiltering, filteringSeqOut,
 																												 currentCounts,
 																												 njh::pasteAsStr(iterNumber),
 																												 filter,
@@ -1024,12 +1013,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 				readInComp = [&reader, &uniqueKmersPerSet,
 								&mut, &extractingPars, &initialSeqOut, &initialCounts
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
 						UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet,
-																																			 extractingPars, hasher, initialSeqOut,
+																																			 extractingPars, initialSeqOut,
 																																			 currentCounts);
 					}
 					{
@@ -1041,12 +1029,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 				readInComp = [&reader, &uniqueKmersPerSet,
 								&mut, &extractingPars, &initialSeqOut, &initialCounts
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
 						UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet,
-																																			 extractingPars, hasher, initialSeqOut,
+																																			 extractingPars, initialSeqOut,
 																																			 currentCounts);
 					}
 					{
@@ -1063,12 +1050,11 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 			reader.openIn();
 			std::function<void()> readInComp = [&reader, &uniqueKmersPerSet,
 							&mut, &extractingPars, &initialSeqOut, &initialCounts]() {
-				SimpleKmerHash hasher;
 				seqInfo seq;
 				UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 				while (reader.readNextReadLock(seq)) {
 					UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet,
-																												extractingPars, hasher, initialSeqOut,
+																												extractingPars, initialSeqOut,
 																												currentCounts);
 				}
 
@@ -1206,10 +1192,8 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 		//where each read's sequencing strand relative to its set is still knowable.
 		if (sbPars.on_) {
 			watch.startNewLap("build strand bias corrections");
-			SimpleKmerHash sbHasher;
 			extractingPars.strandBiasCorrectors = buildStrandBiasCorrectorsPerSet(
-					setUp.pars_.ioOptions_, singlesOption, uniqueKmersPerSet, extractingPars, sbHasher,
-					sbPars, strandBiasMaxReadsPerSet, std::cout);
+					setUp.pars_.ioOptions_, singlesOption, uniqueKmersPerSet, extractingPars, sbPars, strandBiasMaxReadsPerSet, std::cout);
 			watch.startNewLap("final extraction");
 		}
 
@@ -1227,7 +1211,6 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 				readInComp = [&reader, &uniqueKmersPerSet,
 								&mut, &extractingPars, &finalSeqOut, &finalCounts
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
@@ -1235,18 +1218,18 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
 						if(firstMatePassQcCheck && secondMatePassQcCheck) {
 							UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet,
-																																			 extractingPars, hasher, finalSeqOut,
+																																			 extractingPars, finalSeqOut,
 																																			 currentCounts
 																							);
 						} else if(firstMatePassQcCheck) {
 							pseq.seqBase_.name_.append("_firstMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, finalSeqOut,
+																		extractingPars, finalSeqOut,
 																		currentCounts);
 						} else if(secondMatePassQcCheck) {
 							pseq.mateSeqBase_.name_.append("_secondMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, finalSeqOut,
+																		extractingPars, finalSeqOut,
 																		currentCounts);
 						}
 					}
@@ -1259,7 +1242,6 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 				readInComp = [&reader, &uniqueKmersPerSet,
 								&mut, &extractingPars, &finalSeqOut, &finalCounts
 				]() {
-					SimpleKmerHash hasher;
 					PairedRead pseq;
 					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 					while (reader.readNextReadLock(pseq)) {
@@ -1267,18 +1249,18 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
 						if(firstMatePassQcCheck && secondMatePassQcCheck) {
 							UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet,
-																																			 extractingPars, hasher, finalSeqOut,
+																																			 extractingPars, finalSeqOut,
 																																			 currentCounts
 																							);
 						} else if(firstMatePassQcCheck) {
 							pseq.seqBase_.name_.append("_firstMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, finalSeqOut,
+																		extractingPars, finalSeqOut,
 																		currentCounts);
 						} else if(secondMatePassQcCheck) {
 							pseq.mateSeqBase_.name_.append("_secondMate");
 							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, hasher, finalSeqOut,
+																		extractingPars, finalSeqOut,
 																		currentCounts);
 						}
 					}
@@ -1297,13 +1279,12 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 							&mut, &extractingPars, &finalSeqOut, &finalCounts
 //							, &testReads
 			]() {
-				SimpleKmerHash hasher;
 				seqInfo seq;
 				UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
 				while (reader.readNextReadLock(seq)) {
 					if(UniqueKmerSetHelper::readPassesQCChecks(seq,extractingPars,currentCounts)) {
 						UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet,
-						                                              extractingPars, hasher, finalSeqOut,
+						                                              extractingPars, finalSeqOut,
 						                                              currentCounts
 						);
 					}
@@ -1385,9 +1366,9 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 	if(extractingPars.writeOutFinalKmerSets){
 		watch.startNewLap(njh::pasteAsStr("write Out Final Kmer Sets"));
 		OutputStream finalUniqueKmerSetsOut(njh::files::make_path(setUp.pars_.directoryName_, "finalUniqueKmerSets.tsv.gz"));
-		KmerCollectionIO::writeHashedCollections(finalUniqueKmerSetsOut, uniqueKmersPerSet);
+		KmerCollectionIO::writeHashedCollections(finalUniqueKmerSetsOut, uniqueKmersPerSet, extractingPars.compPars.klen);
 		OutputStream nonUniqueKmerSets(njh::files::make_path(setUp.pars_.directoryName_, "nonUniqueKmers_finalUniqueKmerSets.tsv.gz"));
-		KmerCollectionIO::writeHashedCollection(nonUniqueKmerSets, nonUniqueRegionName, nonUniqueKmersPerSet);
+		KmerCollectionIO::writeHashedCollection(nonUniqueKmerSets, nonUniqueRegionName, nonUniqueKmersPerSet, extractingPars.compPars.klen);
 	}
 	if(!keepTemporaryFiles){
 		if (bamFnpSet) {

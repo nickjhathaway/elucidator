@@ -80,11 +80,11 @@ public:
 
 	static CompareReadToSetRes compareReadToSets(PairedRead &pseq,
 																							 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																							 const CompareReadToSetPars &compPars, const SimpleKmerHash &hasher);
+																							 const CompareReadToSetPars &compPars);
 
 	static CompareReadToSetRes compareReadToSets(seqInfo &seq,
 																							 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																							 const CompareReadToSetPars &compPars, const SimpleKmerHash &hasher);
+																							 const CompareReadToSetPars &compPars);
 
 
 
@@ -174,13 +174,12 @@ public:
 
 	static void processReadForExtracting(PairedRead &pseq,
 																			 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																			 const ProcessReadForExtractingPars &extractingPars, const SimpleKmerHash &hasher,
+																			 const ProcessReadForExtractingPars &extractingPars,
 																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
 
 	static void processReadForFilteringPairsSeparate(PairedRead &pseq,
 																										const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																										const ProcessReadForExtractingPars &extractingPars,
-																										const SimpleKmerHash &hasher,
 																										MultiSeqIO &seqOut,
 																										ProcessReadForExtractingCounts &counts,
 																										const std::string & iterationName,
@@ -190,7 +189,6 @@ public:
 	static void processReadForFilteringPairsTogether(PairedRead &pseq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars &extractingPars,
-																									 const SimpleKmerHash &hasher,
 																									 MultiSeqIO &seqOut,
 																									 ProcessReadForExtractingCounts &counts,
 																									 const std::string & iterationName,
@@ -200,7 +198,6 @@ public:
 	static void processReadForFiltering(seqInfo &seq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars &extractingPars,
-																									 const SimpleKmerHash &hasher,
 																									 MultiSeqIO &seqOut,
 																									 ProcessReadForExtractingCounts &counts,
 																									 const std::string & iterationName,
@@ -209,17 +206,17 @@ public:
 
 	static void processReadForExtractingPairsSeparate(PairedRead &pseq,
 																			 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																			 const ProcessReadForExtractingPars &extractingPars, const SimpleKmerHash &hasher,
+																			 const ProcessReadForExtractingPars &extractingPars,
 																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
 
 	static void processReadForExtractingPairsTogether(PairedRead &pseq,
 																			 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																			 const ProcessReadForExtractingPars &extractingPars, const SimpleKmerHash &hasher,
+																			 const ProcessReadForExtractingPars &extractingPars,
 																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
 
 	static void processReadForExtracting(seqInfo &seq,
 																			 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																			 const ProcessReadForExtractingPars &extractingPars, const SimpleKmerHash &hasher,
+																			 const ProcessReadForExtractingPars &extractingPars,
 																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
 
 
@@ -234,11 +231,10 @@ public:
 	static std::shared_ptr<const InvertedKmerIndex> getUsableInvertedIndex(
 			const std::unordered_map<std::string, std::unordered_set<uint64_t>> & sets, bool use);
 
-	/**@brief Count each hashed k-mer of a sequence longer than klen, then of its reverse complement if includeRevComp
+	/**@brief Count each hashed k-mer (TwoBitKmerEncoder) of a sequence longer than klen, then of its reverse complement if includeRevComp
 	 * @param kmerCounts hashed k-mer to the number of times it was seen, added to
 	 */
-	static void countReadKmers(const std::string & seq, uint32_t klen, bool includeRevComp,
-			const SimpleKmerHash & hasher, std::unordered_map<uint64_t, uint64_t> & kmerCounts);
+	static void countReadKmers(const std::string & seq, uint32_t klen, bool includeRevComp, std::unordered_map<uint64_t, uint64_t> & kmerCounts);
 
 	/**@brief Count the hashed k-mers of a pair, mate k-mers already seen in the first mate are not counted again
 	 *
@@ -246,8 +242,7 @@ public:
 	 * k-mers and the mate's reverse complement k-mers. Only reads longer than klen add k-mers.
 	 * @param kmerCounts hashed k-mer to the number of times it was seen, added to
 	 */
-	static void countPairedReadKmers(const PairedRead & pseq, uint32_t klen, bool includeRevComp,
-			const SimpleKmerHash & hasher, std::unordered_map<uint64_t, uint64_t> & kmerCounts);
+	static void countPairedReadKmers(const PairedRead & pseq, uint32_t klen, bool includeRevComp, std::unordered_map<uint64_t, uint64_t> & kmerCounts);
 
 	/**@brief Tally of the k-mers from many reads found in each unique k-mer set, a read k-mer counts toward the first set holding it */
 	struct KmerSetTally {

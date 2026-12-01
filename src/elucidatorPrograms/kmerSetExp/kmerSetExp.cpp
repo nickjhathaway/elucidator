@@ -42,6 +42,8 @@ kmerSetExpRunner::kmerSetExpRunner()
           	addFunc("estimateKmerSubSamples", estimateKmerSubSamples, false),
           	addFunc("findKmersUniqueAndConservedToSet", findKmersUniqueAndConservedToSet, false),
             addFunc("rarifySequencesSubSamples", rarifySequencesSubSamples, false),
+            addFunc("writeSortedKmers", writeSortedKmers, false),
+            addFunc("buildSpeciesKmerDb", buildSpeciesKmerDb, false),
 
 //,
 //

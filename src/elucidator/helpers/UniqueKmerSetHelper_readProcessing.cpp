@@ -66,8 +66,7 @@ UniqueKmerSetHelper::CompareReadToSetRes compareKmersToSets(const KmerCollection
 
 UniqueKmerSetHelper::CompareReadToSetRes UniqueKmerSetHelper::compareReadToSets(PairedRead &pseq,
 																																								const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																																								const CompareReadToSetPars &compPars,
-																																								const SimpleKmerHash &hasher) {
+																																								const CompareReadToSetPars &compPars) {
 	const auto & matcher = getMatcher(uniqueKmersPerSet, compPars);
 	auto match = matcher.genMatch();
 	//both mates' kmers are pooled
@@ -83,8 +82,7 @@ UniqueKmerSetHelper::CompareReadToSetRes UniqueKmerSetHelper::compareReadToSets(
 
 UniqueKmerSetHelper::CompareReadToSetRes UniqueKmerSetHelper::compareReadToSets(seqInfo &seq,
 																																								const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																																								const CompareReadToSetPars &compPars,
-																																								const SimpleKmerHash &hasher) {
+																																								const CompareReadToSetPars &compPars) {
 	const auto & matcher = getMatcher(uniqueKmersPerSet, compPars);
 	auto match = matcher.genMatch();
 	matcher.addKmers(seq.seq_, compPars.includeRevComp, match);
@@ -119,12 +117,12 @@ bool UniqueKmerSetHelper::readPassesQCChecks(seqInfo &seq,
 
 void UniqueKmerSetHelper::processReadForExtracting(seqInfo &seq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
-																									 const ProcessReadForExtractingPars & extractingPars, const SimpleKmerHash &hasher,
+																									 const ProcessReadForExtractingPars & extractingPars,
 																									 MultiSeqIO & seqOut, ProcessReadForExtractingCounts & counts
 																									 ){
 
 
-	auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+	auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 	extractingPars.correctForSet(compRes.winnerSet, seq);
 	// if (seq.name_.find("PfSN01_13_2727936_2728809_PfSN01_130074700_id48_pos433_size440_firstMate") != std::string::npos) {
 	// 	std::cout << __FILE__ << " : " << __LINE__ << std::endl;
@@ -163,24 +161,22 @@ void UniqueKmerSetHelper::processReadForExtracting(seqInfo &seq,
 void UniqueKmerSetHelper::processReadForExtracting(PairedRead &pseq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars &extractingPars,
-																									 const SimpleKmerHash &hasher,
 																									 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts
 																									 ) {
 	if(extractingPars.compPars.pairsSeparate){
-		processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet, extractingPars, hasher, seqOut, counts);
+		processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet, extractingPars, seqOut, counts);
 	}else{
-		processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet, extractingPars, hasher, seqOut, counts);
+		processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet, extractingPars, seqOut, counts);
 	}
 }
 
 void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars &extractingPars,
-																									 const SimpleKmerHash &hasher,
 																									 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts
 																									 ) {
 
-	// auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+	// auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars);
 	//
 	// ++counts.readCountsPerSet[compRes.winnerRevComp][compRes.winnerSet];
 	// ++counts.readCountsPerSet[compRes.winnerRevComp][compRes.winnerSet];
@@ -191,10 +187,10 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 	// }
 
 	// auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
-	// 																															 extractingPars.compPars, hasher);
+	// 																															 extractingPars.compPars);
 	//
 	// auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-	// 																																extractingPars.compPars, hasher);
+	// 																																extractingPars.compPars);
 	//
 	//
 	// if (compResFirstMate.winnerSet == compResSecondMate.winnerSet &&
@@ -229,10 +225,10 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 	// }
 
 	auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
-																																 extractingPars.compPars, hasher);
+																																 extractingPars.compPars);
 
 	auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-																																	extractingPars.compPars, hasher);
+																																	extractingPars.compPars);
 
 	//both mates are now in their winning set's orientation, so strand-bias corrections (built by the
 	//collection pass) can be applied before any write path sees them
@@ -270,7 +266,7 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 		if(compResSecondMate.winnerRevComp) {
 			pseq.mateSeqBase_.reverseComplementRead(false, true);
 		}
-		auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+		auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars);
 		if (extractingPars.filterMultiHitReads && compRes.allHits.size() > 1) {
 			++counts.multiHitReadCounts[njh::conToStr(compRes.allHits, "::")];
 			++counts.multiHitReadCounts[njh::conToStr(compRes.allHits, "::")];
@@ -298,7 +294,6 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq,
 																																const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																																const ProcessReadForExtractingPars &extractingPars,
-																																const SimpleKmerHash &hasher,
 																																MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts
 																																) {
 	// if (pseq.seqBase_.name_.find("PfSN01_080036600.1-exon2_id49_pos520_size170") != std::string::npos) {
@@ -308,10 +303,10 @@ void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq
 	// }
 
 	auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
-																																 extractingPars.compPars, hasher);
+																																 extractingPars.compPars);
 
 	auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-																																	extractingPars.compPars, hasher);
+																																	extractingPars.compPars);
 
 	//both mates are now in their winning set's orientation, so strand-bias corrections (built by the
 	//collection pass) can be applied before any write path sees them
@@ -406,7 +401,6 @@ void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq
 void UniqueKmerSetHelper::processReadForFilteringPairsSeparate(PairedRead &pseq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars &extractingPars,
-																									 const SimpleKmerHash &hasher,
 																									 MultiSeqIO &seqOut,
 																									 ProcessReadForExtractingCounts & counts,
 																									 const std::string & iterationName,
@@ -423,10 +417,10 @@ void UniqueKmerSetHelper::processReadForFilteringPairsSeparate(PairedRead &pseq,
 		meta.resetMetaInName(pseq.mateSeqBase_.name_);
 	}
 	auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
-																																 extractingPars.compPars, hasher);
+																																 extractingPars.compPars);
 
 	auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-																																	extractingPars.compPars, hasher);
+																																	extractingPars.compPars);
 
 	auto firstMateTotalDetermined = compResFirstMate.getTotalDetermined();
 	auto secondMateTotalDetermined = compResSecondMate.getTotalDetermined();
@@ -458,7 +452,6 @@ void UniqueKmerSetHelper::processReadForFilteringPairsSeparate(PairedRead &pseq,
 void UniqueKmerSetHelper::processReadForFilteringPairsTogether(PairedRead &pseq,
 																															 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																															 const ProcessReadForExtractingPars &extractingPars,
-																															 const SimpleKmerHash &hasher,
 																															 MultiSeqIO &seqOut,
 																															 ProcessReadForExtractingCounts & counts,
 																															 const std::string & iterationName,
@@ -475,10 +468,10 @@ void UniqueKmerSetHelper::processReadForFilteringPairsTogether(PairedRead &pseq,
 		meta.resetMetaInName(pseq.mateSeqBase_.name_);
 	}
 	auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
-																																 extractingPars.compPars, hasher);
+																																 extractingPars.compPars);
 
 	auto compResSecondMate = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet,
-																																	extractingPars.compPars, hasher);
+																																	extractingPars.compPars);
 
 	auto firstMateTotalDetermined = compResFirstMate.getTotalDetermined();
 	auto secondMateTotalDetermined = compResSecondMate.getTotalDetermined();
@@ -499,7 +492,6 @@ void UniqueKmerSetHelper::processReadForFiltering
 				(seqInfo &seq,
 				 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 				 const ProcessReadForExtractingPars &extractingPars,
-				 const SimpleKmerHash &hasher,
 				 MultiSeqIO &seqOut,
 				 ProcessReadForExtractingCounts &counts,
 				 const std::string &iterationName,
@@ -514,7 +506,7 @@ void UniqueKmerSetHelper::processReadForFiltering
 		meta.addMeta("iteration", iterationName, true);
 		meta.resetMetaInName(seq.name_);
 	}
-	auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+	auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 
 	auto totalDetermined = compRes.getTotalDetermined();
 	if (totalDetermined == 0) {

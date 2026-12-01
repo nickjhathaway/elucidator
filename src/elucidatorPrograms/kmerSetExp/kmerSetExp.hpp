@@ -37,6 +37,9 @@ public:
 	static int countingUniqKmersFromSets(const njh::progutils::CmdArgs & inputCommands);
 
 	static int getBasicKmerSetCountInfo(const njh::progutils::CmdArgs & inputCommands);
+
+	static int writeSortedKmers(const njh::progutils::CmdArgs & inputCommands);
+	static int buildSpeciesKmerDb(const njh::progutils::CmdArgs & inputCommands);
 	static int createMinimallyNonRedundantDownSampledSet(const njh::progutils::CmdArgs & inputCommands);
 
 

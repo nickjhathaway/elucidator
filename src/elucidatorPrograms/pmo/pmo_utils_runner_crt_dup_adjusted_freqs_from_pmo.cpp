@@ -28,6 +28,7 @@ struct MhapCall {
  */
 struct SpecimenCall {
 	uint32_t specimenId_{std::numeric_limits<uint32_t>::max()};
+	uint32_t target_{0};          /**< index of the target used, in the order of --target*/
 	uint32_t reads_{0};
 	double dupWsaf_{0};           /**< within sample frequency of the duplication marker haplotype(s)*/
 	bool adjusted_{false};        /**< true if the duplication adjustment was applied*/
@@ -117,7 +118,7 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 	std::string transcriptId = "PF3D7_0709000.1";
 	VecStr dupHaplotypeStrs{"74:I", "75:E", "76:T", "97:L"};
 	std::vector<uint32_t> aaPositions{72, 73, 74, 75, 76, 97};
-	std::string targetName;
+	VecStr targetNames;
 	VecStr specimenMeta;
 	bfs::path specimensFnp;
 	bfs::path excludeSpecimensFnp;
@@ -140,6 +141,7 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 			"for option 1 of variants on the marker (e.g. 76T) also that the duplication's other copy doesn't have the variant when the reads allow it. Rough estimates.";
 	setUp.examples_.emplace_back("MASTERPROGRAM SUBPROGRAM --pmo pmo_with_variants.json.gz --out crt_freqs");
 	setUp.examples_.emplace_back("MASTERPROGRAM SUBPROGRAM --pmo pmo_with_variants.json.gz --specimen_meta collection_country,site,site::collection_date --exclude_specimens controls.txt --per_specimen_out per_specimen.tsv --out crt_freqs");
+	setUp.examples_.emplace_back("MASTERPROGRAM SUBPROGRAM --pmo merged_panels_PMO.json.gz --target Pf3D7_07_v3-0403507-0403717,crt_S0_Sub0_mip4 --specimen_meta panel,site --out crt_freqs");
 	setUp.setOption(pmoFnp, "--pmo", "PMO file to read, needs protein variants on its representative microhaplotypes", true, "Input");
 	setUp.setOption(specimensFnp, "--specimens", "Optional, file with the specimen names to use, one per line, default is all", false, "Input");
 	setUp.setOption(excludeSpecimensFnp, "--exclude_specimens", "Optional, file with specimen names to leave out (e.g. controls), one per line", false, "Input");
@@ -147,7 +149,8 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 	setUp.setOption(transcriptId, "--transcript_id", "Transcript id of the protein variants", false, "Variants");
 	setUp.setOption(dupHaplotypeStrs, "--dup_haplotype", "Amino acids that mark the duplicated copy, position:amino acid, all have to be on the same microhaplotype", false, "Variants");
 	setUp.setOption(aaPositions, "--aa_positions", "Amino acid positions to report, 1-based", false, "Variants");
-	setUp.setOption(targetName, "--target", "Target to use, default is the only target with every position typed", false, "Variants");
+	setUp.setOption(targetNames, "--target", "Targets to use, comma separated in order of preference (e.g. the same region in different panels), "
+			"each specimen uses the first of them with --min_reads reads on haplotypes with every position typed, default is the only target with every position typed", false, "Variants");
 	setUp.setOption(minReads, "--min_reads", "Minimum reads a specimen needs on the target", false, "Filtering");
 	setUp.setOption(minWsaf, "--min_wsaf", "Minimum within sample frequency of a haplotype", false, "Filtering");
 	setUp.setOption(maxDupWsaf, "--max_dup_wsaf", "A marker frequency above this can't come from a one to one duplication, so the specimen is left as single copy", false, "Filtering");
@@ -200,11 +203,11 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 		ret.isDup_ = std::all_of(dupHaplotype.begin(), dupHaplotype.end(), [&aas](const auto & aa) { return aas.at(aa.first) == aa.second; });
 		return ret;
 	};
-	std::vector<uint32_t> mhapsTargetIds;
-	std::vector<MhapCall> mhapCalls;
+	//the targets with every position typed, by name
+	std::map<std::string, std::pair<uint32_t, std::vector<MhapCall>>> typedTargets;
 	for (const auto & target : iter::enumerate(pmoObj.representative_microhaplotypes_.targets_)) {
 		const auto & name = pmoObj.target_info_[target.element.target_id_].target_name_;
-		if (!targetName.empty() && targetName != name) {
+		if (!targetNames.empty() && njh::notIn(name, targetNames)) {
 			continue;
 		}
 		std::vector<MhapCall> calls;
@@ -212,21 +215,38 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 			calls.emplace_back(callMhap(mhap));
 		}
 		if (std::any_of(calls.begin(), calls.end(), [](const MhapCall & call) { return call.typed_; })) {
-			mhapsTargetIds.emplace_back(target.index);
-			mhapCalls = calls;
+			typedTargets[name] = std::make_pair(static_cast<uint32_t>(target.index), calls);
 		}
 	}
-	if (1 != mhapsTargetIds.size()) {
-		std::stringstream ss;
-		ss << __PRETTY_FUNCTION__ << ", error, " << mhapsTargetIds.size() << " targets have every position typed (" << njh::conToStr(positions, ",") << ") for "
-			 << transcriptId << " in " << pmoFnp << (mhapsTargetIds.empty() ? "" : ", choose one with --target") << "\n";
-		for (const auto & id : mhapsTargetIds) {
-			ss << pmoObj.target_info_[pmoObj.representative_microhaplotypes_.targets_[id].target_id_].target_name_ << "\n";
+	if (targetNames.empty()) {
+		if (1 != typedTargets.size()) {
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error, " << typedTargets.size() << " targets have every position typed (" << njh::conToStr(positions, ",") << ") for "
+				 << transcriptId << " in " << pmoFnp << (typedTargets.empty() ? "" : ", choose them with --target") << "\n";
+			for (const auto & target : typedTargets) {
+				ss << target.first << "\n";
+			}
+			throw std::runtime_error{ss.str()};
 		}
-		throw std::runtime_error{ss.str()};
+		targetNames.emplace_back(typedTargets.begin()->first);
 	}
-	const auto mhapsTargetId = mhapsTargetIds.front();
-	const auto usedTarget = pmoObj.target_info_[pmoObj.representative_microhaplotypes_.targets_[mhapsTargetId].target_id_].target_name_;
+	for (const auto & name : targetNames) {
+		if (njh::notIn(name, typedTargets)) {
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error, target " << name << " isn't in " << pmoFnp << " or doesn't have every position typed (" << njh::conToStr(positions, ",") << ") for " << transcriptId << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+	}
+	//position in targetNames of each used target in representative_microhaplotypes
+	std::map<uint32_t, uint32_t> targetIndexByMhapsTargetId;
+	for (const auto & name : iter::enumerate(targetNames)) {
+		if (!targetIndexByMhapsTargetId.emplace(typedTargets.at(name.element).first, name.index).second) {
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error, target " << name.element << " is given more than once to --target\n";
+			throw std::runtime_error{ss.str()};
+		}
+	}
+	const auto usedTarget = njh::conToStr(targetNames, ",");
 
 	//reads per haplotype per specimen, library samples of the same specimen are summed
 	std::set<std::string> includeNames;
@@ -248,7 +268,8 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 			}
 		}
 	}
-	std::map<uint32_t, std::map<std::string, uint32_t>> readsPerSpecimen;
+	//reads per haplotype per target (index in targetNames) per specimen, haplotypes are named by their amino acids so they're the same across targets
+	std::map<uint32_t, std::map<uint32_t, std::map<std::string, uint32_t>>> readsPerSpecimen;
 	std::map<std::string, bool> isDup;
 	std::map<std::string, std::vector<std::string>> aasForHap;
 	uint64_t untypedReads = 0;
@@ -260,9 +281,11 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 				continue;
 			}
 			for (const auto & target : librarySample.target_results_) {
-				if (target.mhaps_target_id_ != mhapsTargetId) {
+				auto targetSearch = targetIndexByMhapsTargetId.find(target.mhaps_target_id_);
+				if (targetIndexByMhapsTargetId.end() == targetSearch) {
 					continue;
 				}
+				const auto & mhapCalls = typedTargets.at(targetNames[targetSearch->second]).second;
 				for (const auto & mhap : target.mhaps_) {
 					const auto & call = mhapCalls[mhap.mhap_id_];
 					if (!call.typed_) {
@@ -272,7 +295,7 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 					const auto hap = njh::conToStr(call.aas_, "");
 					isDup[hap] = call.isDup_;
 					aasForHap[hap] = call.aas_;
-					readsPerSpecimen[specimenId][hap] += mhap.reads_;
+					readsPerSpecimen[specimenId][targetSearch->second][hap] += mhap.reads_;
 				}
 			}
 		}
@@ -280,18 +303,30 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 
 	std::vector<SpecimenCall> specimens;
 	uint32_t lowReads = 0;
-	for (const auto & reads : readsPerSpecimen) {
+	for (const auto & readsPerTarget : readsPerSpecimen) {
 		SpecimenCall call;
-		call.specimenId_ = reads.first;
-		for (const auto & hap : reads.second) {
-			call.reads_ += hap.second;
+		call.specimenId_ = readsPerTarget.first;
+		//the first target, in the order of --target, with enough reads
+		const std::map<std::string, uint32_t> * usedReads = nullptr;
+		for (const auto & reads : readsPerTarget.second) {
+			uint32_t total = 0;
+			for (const auto & hap : reads.second) {
+				total += hap.second;
+			}
+			if (total >= minReads && total > 0) {
+				call.target_ = reads.first;
+				call.reads_ = total;
+				usedReads = &reads.second;
+				break;
+			}
 		}
-		if (call.reads_ < minReads || 0 == call.reads_) {
+		if (nullptr == usedReads) {
 			++lowReads;
 			continue;
 		}
+		const auto & reads = *usedReads;
 		double total = 0;
-		for (const auto & hap : reads.second) {
+		for (const auto & hap : reads) {
 			const double wsaf = hap.second / static_cast<double>(call.reads_);
 			if (wsaf >= minWsaf) {
 				call.wsaf_[hap.first] = wsaf;
@@ -439,17 +474,23 @@ int PMOUtilsRunner::crt_dup_adjusted_freqs_from_pmo(const njh::progutils::CmdArg
 		OutOptions perSpecimenOpts(perSpecimenFnp);
 		perSpecimenOpts.overWriteFile_ = outOpts.overWriteFile_;
 		OutputStream perSpecimenOut(perSpecimenOpts);
-		perSpecimenOut << "specimen_name\treads\tdup_marker_wsaf\tdup_fraction_of_parasites\tcrt_copies_per_parasite\tstatus\thaplotype\tis_dup_marker\twsaf\tcopies_per_parasite" << std::endl;
+		perSpecimenOut << "specimen_name\treads\tdup_marker_wsaf\tdup_fraction_of_parasites\tcrt_copies_per_parasite\tstatus\thaplotype\tis_dup_marker\twsaf\tcopies_per_parasite\ttarget_name" << std::endl;
 		for (const auto & specimen : specimens) {
 			for (const auto & hap : specimen.wsaf_) {
 				perSpecimenOut << pmoObj.specimen_info_[specimen.specimenId_].specimen_name_ << "\t" << specimen.reads_ << "\t" << specimen.dupWsaf_
 						<< "\t" << (specimen.adjusted_ ? specimen.totalCopies_ - 1 : 0) << "\t" << specimen.totalCopies_
 						<< "\t" << (specimen.adjusted_ ? "adjusted" : (specimen.singleCopyMarker_ ? "marker_single_copy" : "no_marker"))
-						<< "\t" << hap.first << "\t" << njh::boolToStr(isDup.at(hap.first)) << "\t" << hap.second << "\t" << specimen.copies_.at(hap.first) << "\n";
+						<< "\t" << hap.first << "\t" << njh::boolToStr(isDup.at(hap.first)) << "\t" << hap.second << "\t" << specimen.copies_.at(hap.first)
+						<< "\t" << targetNames[specimen.target_] << "\n";
 			}
 		}
 	}
 	const auto countIf = [&specimens](const std::function<bool(const SpecimenCall &)> & pred) { return std::count_if(specimens.begin(), specimens.end(), pred); };
+	if (targetNames.size() > 1) {
+		for (const auto & name : iter::enumerate(targetNames)) {
+			std::cerr << "specimens using " << name.element << ": " << countIf([&name](const SpecimenCall & call) { return call.target_ == name.index; }) << std::endl;
+		}
+	}
 	std::cerr << "target: " << usedTarget << ", specimens: " << specimens.size() << ", below --min_reads: " << lowReads
 			<< ", adjusted: " << countIf([](const SpecimenCall & call) { return call.adjusted_; })
 			<< ", marker above --max_dup_wsaf: " << countIf([](const SpecimenCall & call) { return call.singleCopyMarker_; })

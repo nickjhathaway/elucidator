@@ -8,7 +8,7 @@
 #include "elucidator/objects/seqObjects/seqKmers.h"
 #include <njhseq/IO/SeqIO/SeqIO.hpp>
 #include <njhseq/objects/kmer/KmerGatherer.hpp>
-#include <njhseq/objects/kmer/SimpleKmerHash.hpp>
+#include <njhseq/objects/kmer/TwoBitKmerEncoder.hpp>
 
 
 namespace njhseq {
@@ -34,7 +34,7 @@ int kmerSetExpRunner::getUniqueSequenceRegions(const njh::progutils::CmdArgs &in
 	setUp.rLog_.logCurrentTime("count_all");
 	setUp.rLog_.runLogFile_.flush();
 	std::unordered_map<std::string, std::set<uint64_t>> allKmers = kGather.getFilteredHashedKmerCollectionsFromFastas(inputSequenceFiles);
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(countPars.kmerLength_);
 
 	struct GrowingSegment{
 		GrowingSegment() = default;
@@ -64,9 +64,9 @@ int kmerSetExpRunner::getUniqueSequenceRegions(const njh::progutils::CmdArgs &in
 
 			for (uint32_t pos = 0; pos < len(seq) - countPars.kmerLength_ + 1; ++pos) {
 				auto k = seq.seq_.substr(pos, countPars.kmerLength_);
-				if (kGather.passesFilters(k)) {
+				uint64_t hashk = 0;
+				if (kGather.passesFilters(k) && hasher.encode(k, 0, hashk)) {
 					bool unique = true;
-					auto hashk = hasher.hash(k);
 					for(const auto & other : allKmers){
 						if(other.first != input){
 							if(njh::in(hashk, other.second)){

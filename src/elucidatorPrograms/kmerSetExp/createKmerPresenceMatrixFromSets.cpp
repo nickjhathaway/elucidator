@@ -8,7 +8,7 @@
 
 #include <njhseq/IO/SeqIO.h>
 #include <njhseq/objects/kmer/KmerGatherer.hpp>
-#include <njhseq/objects/kmer/SimpleKmerHash.hpp>
+#include <njhseq/objects/kmer/TwoBitKmerEncoder.hpp>
 #include <SeekDeep/parameters/setUpPars.hpp>
 #include <boost/math/special_functions/binomial.hpp>
 

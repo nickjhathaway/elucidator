@@ -42,13 +42,14 @@ int kmerSetExpRunner::uniqKmersSetToFasta(const njh::progutils::CmdArgs & inputC
 		njh::files::checkExistenceThrow(nonUniqueKmerTable, __PRETTY_FUNCTION__ );
 	}
 
+	uint32_t klen = 0;
 	std::unordered_map<std::string, std::unordered_set<uint64_t>> uniqueKmersPerSet = KmerCollectionIO::readHashedCollections(
-					countTable);
-	SimpleKmerHash hasher;
+					countTable, klen);
 	for (const auto &set: uniqueKmersPerSet) {
 		if(njh::in(set.first, excludeSet)){
 			continue;
 		}
+		const TwoBitKmerEncoder hasher(klen);
 		bfs::path outFnp = set.first;
 		if (!outOpts.outFilename_.empty()) {
 			outFnp = njh::files::nameAppendBeforeExt(outOpts.outFilename_, set.first);
@@ -60,7 +61,7 @@ int kmerSetExpRunner::uniqKmersSetToFasta(const njh::progutils::CmdArgs & inputC
 		writer.openOut();
 		uint32_t kmerCount = 0;
 		for(const auto & k : set.second){
-			writer.write(seqInfo(estd::to_string(kmerCount), hasher.reverseHash(k)));
+			writer.write(seqInfo(estd::to_string(kmerCount), hasher.decode(k)));
 			++kmerCount;
 		}
 	}
@@ -175,7 +176,7 @@ int kmerSetExpRunner::addToUniqKmersSet(const njh::progutils::CmdArgs & inputCom
 		inputAddingRegions[inputRegionName] = setUp.pars_.ioOptions_;
 	}
 
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(klen);
 
 	countPars.kmerLength_ = klen;
 	KmerGatherer kGather(countPars);
@@ -194,7 +195,7 @@ int kmerSetExpRunner::addToUniqKmersSet(const njh::progutils::CmdArgs & inputCom
 						break;
 					}
 					if (countPars.noRevComp_) {
-						auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(kmer));
+						auto revCompKmerHash = hasher.revComp(kmer);
 						if(njh::in(revCompKmerHash, otherKmerSet.second)){
 							pass = false;
 							//putting the revCompHash in but could also consider placing the original kmer too
@@ -232,7 +233,7 @@ int kmerSetExpRunner::addToUniqKmersSet(const njh::progutils::CmdArgs & inputCom
 						break;
 					}
 					if (countPars.noRevComp_) {
-						auto finalNewKmerRevComp = hasher.hash(hasher.revCompReverseHash(finalNewKmer));
+						auto finalNewKmerRevComp = hasher.revComp(finalNewKmer);
 						if (njh::in(finalNewKmerRevComp, set.second)) {
 							pass = false;
 							nonUniqueKmersPerSet.emplace(finalNewKmerRevComp);
@@ -251,7 +252,7 @@ int kmerSetExpRunner::addToUniqKmersSet(const njh::progutils::CmdArgs & inputCom
 	//already determined unique kmers stay unique only if no other input region has them on either strand
 	for (const auto &set: uniqueKmersPerSet) {
 		for(const auto & finalKmer : set.second){
-			auto finalKmerRevComp = hasher.hash(hasher.revCompReverseHash(finalKmer));
+			auto finalKmerRevComp = hasher.revComp(finalKmer);
 			bool pass = true;
 			for (const auto & kmerSet : rawKmersPerInputPerSet) {
 				if (set.first == kmerSet.first) {
@@ -271,8 +272,8 @@ int kmerSetExpRunner::addToUniqKmersSet(const njh::progutils::CmdArgs & inputCom
 		}
 	}
 
-	KmerCollectionIO::writeHashedCollections(out, outputUniqueKmersPerSet);
-	KmerCollectionIO::writeHashedCollection(nonUniqKmersOut, nonUniqueRegionName, nonUniqueKmersPerSet);
+	KmerCollectionIO::writeHashedCollections(out, outputUniqueKmersPerSet, klen);
+	KmerCollectionIO::writeHashedCollection(nonUniqKmersOut, nonUniqueRegionName, nonUniqueKmersPerSet, klen);
 	return 0;
 }
 
@@ -489,7 +490,7 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 	std::set<uint64_t> nonUniqueKmers;
 	std::set<uint64_t> restOfGenomeUniqueKmers;
 	//// hasher
-	SimpleKmerHash hasher;
+	const TwoBitKmerEncoder hasher(countPars.kmerLength_);
 	//upper case the bed regions, the rest of the genome and the --kmerSetFnps inputs if either --lowerCaseHandling upper or --changeSeqsToUpper is set
 	const bool upperCase = "upper" == lower || countPars.allUpper_;
 	KmerGatherer::KmerGathererPars inputPars = countPars;
@@ -539,7 +540,7 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 							break;
 						}
 						if (!getReverseCompOfInputRegions) {
-							auto revCompKmerHash = hasher.hash(hasher.revCompReverseHash(kmer));
+							auto revCompKmerHash = hasher.revComp(kmer);
 							if(njh::in(revCompKmerHash, otherKmerSet.second)){
 								pass = false;
 								//putting the revCompHash in but could also consider placing the original kmer too
@@ -619,7 +620,7 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 			//wasn't gotten for either the input or the rest of the genome
 			for (const auto k : shared) {
 				nonUniqueKmers.emplace(k);
-				nonUniqueKmers.emplace(hasher.hash(hasher.revCompReverseHash(k)));
+				nonUniqueKmers.emplace(hasher.revComp(k));
 			}
 			for(const auto & finalKmer: uniqueTo_finalKmerSet){
 				if(!njh::in(finalKmer, nonUniqueKmers)){
@@ -701,7 +702,7 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 					//wasn't gotten for either the input or the rest of the genome
 					for (const auto k : shared) {
 						nonUniqueKmers.emplace(k);
-						nonUniqueKmers.emplace(hasher.hash(hasher.revCompReverseHash(k)));
+						nonUniqueKmers.emplace(hasher.revComp(k));
 					}
 					for(const auto & finalKmer: uniqueTo_finalKmerSet){
 						if(!njh::in(finalKmer, nonUniqueKmers)){
@@ -735,13 +736,13 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 
 	if(!doNotWriteOutSeparateGenome){
 		if(separateGenomeOutput){
-			KmerCollectionIO::writeHashedCollection(*restOfGenomeKmersOut.out_, restOfGenomeRegionName, restOfGenomeUniqueKmers);
+			KmerCollectionIO::writeHashedCollection(*restOfGenomeKmersOut.out_, restOfGenomeRegionName, restOfGenomeUniqueKmers, countPars.kmerLength_);
 		} else {
-			KmerCollectionIO::writeHashedCollection(out, restOfGenomeRegionName, restOfGenomeUniqueKmers);
+			KmerCollectionIO::writeHashedCollection(out, restOfGenomeRegionName, restOfGenomeUniqueKmers, countPars.kmerLength_);
 		}
 	}
-	KmerCollectionIO::writeHashedCollections(out, finalKmersPerInput);
-	KmerCollectionIO::writeHashedCollection(nonUniqKmersOut, nonUniqueRegionName, nonUniqueKmers);
+	KmerCollectionIO::writeHashedCollections(out, finalKmersPerInput, countPars.kmerLength_);
+	KmerCollectionIO::writeHashedCollection(nonUniqKmersOut, nonUniqueRegionName, nonUniqueKmers, countPars.kmerLength_);
 
 	return 0;
 }

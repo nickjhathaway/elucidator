@@ -5,7 +5,7 @@
 #include "kmerSetExp.hpp"
 
 #include <njhseq/IO/SeqIO.h>
-#include <njhseq/objects/kmer/SimpleKmerHash.hpp>
+#include <njhseq/objects/kmer/TwoBitKmerEncoder.hpp>
 #include <njhseq/objects/kmer/KmerSetInvertedIndex.hpp>
 #include <njhseq/objects/kmer/KmerCollectionReadMatcher.hpp>
 #include "elucidator/helpers/UniqueKmerSetHelper.hpp"

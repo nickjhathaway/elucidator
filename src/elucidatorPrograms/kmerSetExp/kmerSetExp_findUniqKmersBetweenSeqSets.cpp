@@ -135,7 +135,6 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlns(const njh::proguti
 
 	const auto invIndex = UniqueKmerSetHelper::getUsableInvertedIndex(uniqueKmersPerSet, useInvertedKmerIndex);
 	std::function<void()> readInComp = [&bamReader, &uniqueKmersPerSet, &tally, &mut, &klen, &includeRevComp, &invIndex]() {
-		SimpleKmerHash hasher;
 		UniqueKmerSetHelper::KmerSetTally currentTally;
 		std::vector<BamTools::BamAlignment> alns;
 		while(bamReader.readNextAlnBatch(alns, 10000)){
@@ -143,7 +142,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlns(const njh::proguti
 				if(bAln.IsPrimaryAlignment() && !bAln.IsMapped()){
 					std::unordered_map<uint64_t, uint64_t> hashedInputKmers;
 					//unmapped reads are stored as sequenced, so the query bases are used as is
-					UniqueKmerSetHelper::countReadKmers(bAln.QueryBases, klen, includeRevComp, hasher, hashedInputKmers);
+					UniqueKmerSetHelper::countReadKmers(bAln.QueryBases, klen, includeRevComp, hashedInputKmers);
 					currentTally.addRead(hashedInputKmers, uniqueKmersPerSet, invIndex);
 				}
 			}
@@ -210,21 +209,20 @@ int kmerSetExpRunner::countingUniqKmersFromSets(const njh::progutils::CmdArgs & 
 	const bool pairedIn = setUp.pars_.ioOptions_.isPairedIn();
 
 	std::function<void()> readInComp = [&reader, &uniqueKmersPerSet, &tally, &mut, &klen, &includeRevComp, &invIndex, &pairedIn]() {
-		SimpleKmerHash hasher;
 		UniqueKmerSetHelper::KmerSetTally currentTally;
 		std::unordered_map<uint64_t, uint64_t> hashedInputKmers;
 		if (pairedIn) {
 			PairedRead pseq;
 			while(reader.readNextReadLock(pseq)){
 				hashedInputKmers.clear();
-				UniqueKmerSetHelper::countPairedReadKmers(pseq, klen, includeRevComp, hasher, hashedInputKmers);
+				UniqueKmerSetHelper::countPairedReadKmers(pseq, klen, includeRevComp, hashedInputKmers);
 				currentTally.addRead(hashedInputKmers, uniqueKmersPerSet, invIndex);
 			}
 		} else {
 			seqInfo seq;
 			while(reader.readNextReadLock(seq)){
 				hashedInputKmers.clear();
-				UniqueKmerSetHelper::countReadKmers(seq.seq_, klen, includeRevComp, hasher, hashedInputKmers);
+				UniqueKmerSetHelper::countReadKmers(seq.seq_, klen, includeRevComp, hashedInputKmers);
 				currentTally.addRead(hashedInputKmers, uniqueKmersPerSet, invIndex);
 			}
 		}
@@ -329,14 +327,13 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInRegionsAlnsBestSet(const njh::p
 			checkBamOpenThrow(bamReader, bam);
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> matchingCounts;
 			uint64_t totalInput = 0;
-			SimpleKmerHash hasher;
 			BamTools::BamAlignment bAln;
 			for(const auto & reg : regions){
 				setBamFileRegionThrow(bamReader, GenomicRegion(*reg));
 				while(bamReader.GetNextAlignment(bAln)){
 					if (bAln.IsPrimaryAlignment() && bAln.IsMapped()) {
 						seqInfo seq = bamAlnToSeqInfo(bAln);
-						auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+						auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 						compRes.clearWinnerIfOtherSetsHit();
 						if(setUp.pars_.debug_ && "undetermined" != compRes.winnerSet){
 							seqOut.openWrite(compRes.winnerSet, seq);
@@ -438,7 +435,6 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlnsBestSet(const njh::
 			std::mutex matchingCountsMut;
 			std::function<void()> readInComp = [&bamReader, &uniqueKmersPerSet, &matchingCounts,&matchingCountsMut,&extractingPars,
 							&totalInput, &totalUnmapped]() {
-				SimpleKmerHash hasher;
 				std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
 				uint64_t currentTotalInput = 0;
 				uint64_t currentTotalUnmapped = 0;
@@ -447,8 +443,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlnsBestSet(const njh::
 					for (const auto &bAln: alns) {
 						if (bAln.IsPrimaryAlignment() && !bAln.IsMapped()) {
 							seqInfo seq = bamAlnToSeqInfo(bAln);
-							auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars,
-																																		hasher);
+							auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 							compRes.clearWinnerIfOtherSetsHit();
 							++currentMatchingCounts[compRes.winnerRevComp][compRes.winnerSet];
 							++currentTotalInput;
@@ -571,13 +566,12 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 //									&seqOut,
 									&totalInputReads , &looseCounting]() {
 
-			SimpleKmerHash hasher;
 			PairedRead pseq;
 
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
 			uint64_t currentTotalInputReads = 0;
 			while(reader.readNextReadLock(pseq)){
-				auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars, hasher);
+				auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars);
 				if (!looseCounting) {
 					compRes.clearWinnerIfOtherSetsHit();
 				}
@@ -613,14 +607,12 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 //						&seqOut,
 						&totalInputReads, &looseCounting]() {
 
-			SimpleKmerHash hasher;
 			seqInfo seq;
 
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
 			uint64_t currentTotalInputReads = 0;
 			while(reader.readNextReadLock(seq)){
-				auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars,
-																															hasher);
+				auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 				if (!looseCounting) {
 					compRes.clearWinnerIfOtherSetsHit();
 				}
@@ -782,7 +774,7 @@ int kmerSetExpRunner::findKmersUniqueAndConservedToSet(const njh::progutils::Cmd
 
 	std::map<std::string, uint64_t> kmerPerSetCounts;
 	OutputStream out(njh::files::make_path(setUp.pars_.directoryName_, "kmerSets.tsv.gz"));
-	KmerCollectionIO::writeHashedCollections(out, uniqueKmersFinal);
+	KmerCollectionIO::writeHashedCollections(out, uniqueKmersFinal, countPars.kmerLength_);
 	for(const auto & kmersForSet : uniqueKmersFinal){
 		kmerPerSetCounts[kmersForSet.first] = kmersForSet.second.size();
 	}
@@ -790,7 +782,7 @@ int kmerSetExpRunner::findKmersUniqueAndConservedToSet(const njh::progutils::Cmd
 		std::string nonUniqueRegionName = "NON_UNIQUE";
 		OutputStream nonUniquOut(njh::files::make_path(setUp.pars_.directoryName_, "nonUniqueKmers_kmerSets.tsv.gz"));
 		kmerPerSetCounts[nonUniqueRegionName] = nonUniqueKmers.size();
-		KmerCollectionIO::writeHashedCollection(nonUniquOut, nonUniqueRegionName, nonUniqueKmers);
+		KmerCollectionIO::writeHashedCollection(nonUniquOut, nonUniqueRegionName, nonUniqueKmers, countPars.kmerLength_);
 	}
 	OutputStream countOut(njh::files::make_path(setUp.pars_.directoryName_, "counts.tsv.gz"));
 	countOut << "set\tcount" << std::endl;
@@ -894,7 +886,7 @@ int kmerSetExpRunner::findUniqKmersBetweenSeqSetsMulti(const njh::progutils::Cmd
 
 	std::map<std::string, uint64_t> kmerPerSetCounts;
 	OutputStream out(njh::files::make_path(setUp.pars_.directoryName_, "kmerSets.tsv.gz"));
-	KmerCollectionIO::writeHashedCollections(out, uniqueKmersFinal);
+	KmerCollectionIO::writeHashedCollections(out, uniqueKmersFinal, countPars.kmerLength_);
 	for(const auto & kmersForSet : uniqueKmersFinal){
 		kmerPerSetCounts[kmersForSet.first] = kmersForSet.second.size();
 	}
@@ -902,7 +894,7 @@ int kmerSetExpRunner::findUniqKmersBetweenSeqSetsMulti(const njh::progutils::Cmd
 		std::string nonUniqueRegionName = "NON_UNIQUE";
 		OutputStream nonUniquOut(njh::files::make_path(setUp.pars_.directoryName_, "nonUniqueKmers_kmerSets.tsv.gz"));
 		kmerPerSetCounts[nonUniqueRegionName] = nonUniqueKmers.size();
-		KmerCollectionIO::writeHashedCollection(nonUniquOut, nonUniqueRegionName, nonUniqueKmers);
+		KmerCollectionIO::writeHashedCollection(nonUniquOut, nonUniqueRegionName, nonUniqueKmers, countPars.kmerLength_);
 	}
 	OutputStream countOut(njh::files::make_path(setUp.pars_.directoryName_, "counts.tsv.gz"));
 	countOut << "set\tcount" << std::endl;
