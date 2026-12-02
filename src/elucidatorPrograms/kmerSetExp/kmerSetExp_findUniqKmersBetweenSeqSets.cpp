@@ -501,6 +501,8 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 	extractingPars.compPars.initialExcludeHardCountOff = 60;
 	extractingPars.compPars.initialExcludeFracCutOff = 0.25;
 	bool looseCounting = false;
+	bfs::path kmerHitsOut;
+	bfs::path breadthKmerTable;
 	OutOptions outOpts(bfs::path(""), ".tab.txt.gz");
 	seqSetUp setUp(inputCommands);
 	setUp.processVerbose();
@@ -525,6 +527,8 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 	setUp.setOption(extractingPars.compPars.excludeSetNames, "--excludeSetNames", "names of sets of unique kmers to ignore from the --kmerTable");
 
 	setUp.setOption(numThreads, "--numThreads", "numThreads");
+	setUp.setOption(kmerHitsOut, "--kmerHitsOut", "Write each k-mer hit by the reads assigned to a set: set, canonical k-mer code, number of those reads containing it");
+	setUp.setOption(breadthKmerTable, "--breadthKmerTable", "k-mer table (1)set,2)kmer) of each set's breadth k-mers (e.g. core k-mers), adds breadth columns: distinct breadth k-mers hit over the number expected if the same hits were spread at random");
 
 
 	setUp.processWritingOptions(outOpts);
@@ -545,6 +549,52 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 
 	VecStr names = getVectorOfMapKeys(uniqueKmersPerSet);
 
+	const TwoBitKmerEncoder encoder(klen);
+	//set -> its breadth k-mers, canonical
+	std::unordered_map<std::string, std::unordered_set<uint64_t>> breadthKmersPerSet;
+	if (!breadthKmerTable.empty()) {
+		uint32_t breadthKlen = 0;
+		const auto breadthTable = KmerCollectionIO::readHashedCollections(breadthKmerTable, breadthKlen);
+		if (breadthKlen != klen) {
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error " << "--breadthKmerTable k-mer length " << breadthKlen
+				 << " doesn't match --kmerTable k-mer length " << klen << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		for (const auto & set : breadthTable) {
+			auto & canonicalKmers = breadthKmersPerSet[set.first];
+			for (const auto kmer : set.second) {
+				canonicalKmers.emplace(encoder.canonical(kmer));
+			}
+		}
+	}
+	//set -> canonical k-mer -> reads assigned to the set that contain it
+	using KmerHits = std::unordered_map<std::string, std::unordered_map<uint64_t, uint32_t>>;
+	KmerHits kmerHits;
+	const bool recordHits = !kmerHitsOut.empty() || !breadthKmersPerSet.empty();
+	auto addHits = [&uniqueKmersPerSet, &encoder, recordHits](const UniqueKmerSetHelper::CompareReadToSetRes & compRes, KmerHits & hits) {
+		if (!recordHits) {
+			return;
+		}
+		const auto setKmers = uniqueKmersPerSet.find(compRes.winnerSet);
+		if (uniqueKmersPerSet.end() == setKmers) {
+			return;
+		}
+		std::vector<uint64_t> found;
+		for (const auto kmer : compRes.winnerRevComp ? compRes.hashedInputKmersRevComp : compRes.hashedInputKmers) {
+			if (njh::in(kmer, setKmers->second)) {
+				found.emplace_back(encoder.canonical(kmer));
+			}
+		}
+		//a k-mer and its reverse complement in the same read count once
+		njh::sort(found);
+		found.erase(std::unique(found.begin(), found.end()), found.end());
+		auto & setHits = hits[compRes.winnerSet];
+		for (const auto kmer : found) {
+			++setHits[kmer];
+		}
+	};
+
 
 	OutputStream out(outOpts);
 	std::function<void()> readInComp;
@@ -562,13 +612,14 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 //		}
 //		readInComp = [&reader, &uniqueKmersPerSet, &uniqueKmersFoundPerSet,&kmersFoundPerSeq,&mut,&klen,&includeRevComp,&seqOut]() {
 		readInComp = [&reader, &uniqueKmersPerSet,&extractingPars,
-									&matchingCounts,&matchingCountsMut,
+									&matchingCounts,&matchingCountsMut,&kmerHits,&addHits,
 //									&seqOut,
 									&totalInputReads , &looseCounting]() {
 
 			PairedRead pseq;
 
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
+			KmerHits currentKmerHits;
 			uint64_t currentTotalInputReads = 0;
 			while(reader.readNextReadLock(pseq)){
 				auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars);
@@ -577,6 +628,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 				}
 				++currentMatchingCounts[compRes.winnerRevComp][compRes.winnerSet];
 				++currentTotalInputReads;
+				addHits(compRes, currentKmerHits);
 //				if("undetermined" != compRes.winnerSet){
 //					seqOut.openWrite(compRes.winnerSet, pseq);
 //				}
@@ -587,6 +639,12 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 				for(const auto & foundPerSet : currentMatchingCounts){
 					for(const auto & count : foundPerSet.second){
 						matchingCounts[foundPerSet.first][count.first] += count.second;
+					}
+				}
+				for(const auto & setHits : currentKmerHits){
+					auto & allSetHits = kmerHits[setHits.first];
+					for(const auto & hit : setHits.second){
+						allSetHits[hit.first] += hit.second;
 					}
 				}
 			}
@@ -603,13 +661,14 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 //		}
 //		readInComp = [&reader, &uniqueKmersPerSet, &uniqueKmersFoundPerSet,&kmersFoundPerSeq,&mut,&klen,&includeRevComp,&seqOut]() {
 		readInComp = [&reader, &uniqueKmersPerSet,&extractingPars,
-						&matchingCounts,&matchingCountsMut,
+						&matchingCounts,&matchingCountsMut,&kmerHits,&addHits,
 //						&seqOut,
 						&totalInputReads, &looseCounting]() {
 
 			seqInfo seq;
 
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
+			KmerHits currentKmerHits;
 			uint64_t currentTotalInputReads = 0;
 			while(reader.readNextReadLock(seq)){
 				auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
@@ -618,6 +677,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 				}
 				++currentTotalInputReads;
 				++currentMatchingCounts[compRes.winnerRevComp][compRes.winnerSet];
+				addHits(compRes, currentKmerHits);
 //				if("undetermined" != compRes.winnerSet){
 //					seqOut.openWrite(compRes.winnerSet, seq);
 //				}
@@ -630,12 +690,23 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 						matchingCounts[foundPerSet.first][count.first] += count.second;
 					}
 				}
+				for(const auto & setHits : currentKmerHits){
+					auto & allSetHits = kmerHits[setHits.first];
+					for(const auto & hit : setHits.second){
+						allSetHits[hit.first] += hit.second;
+					}
+				}
 			}
 		};
 		njh::concurrent::runVoidFunctionThreaded(readInComp, numThreads);
 	}
 
-	out << "sample\ttotalInputReads\tset\treads\treadsFrac\treadsInForward\tforwardFrac" << std::endl;
+	const bool writeBreadth = !breadthKmersPerSet.empty();
+	out << "sample\ttotalInputReads\tset\treads\treadsFrac\treadsInForward\tforwardFrac";
+	if (writeBreadth) {
+		out << "\tbreadthKmers\tbreadthHits\tbreadthDistinct\tbreadthExpected\tbreadth";
+	}
+	out << std::endl;
 	njh::sort(names);
 	for(const auto & name : names){
 		uint64_t total = matchingCounts[true][name] + matchingCounts[false][name];
@@ -646,8 +717,44 @@ int kmerSetExpRunner::countingUniqKmersFromSetsBestSet(const njh::progutils::Cmd
 				<< "\t" << total
 				<< "\t" << (totalInputReads > 0 ? total/static_cast<long double>(totalInputReads) : 0)
 				<< "\t" << totalForward
-				<< "\t" << (total > 0 ? totalForward/static_cast<long double>(total) : 0)
-				<< std::endl;
+				<< "\t" << (total > 0 ? totalForward/static_cast<long double>(total) : 0);
+		if (writeBreadth) {
+			const auto breadthKmers = breadthKmersPerSet.find(name);
+			if (breadthKmersPerSet.end() == breadthKmers || breadthKmers->second.empty()) {
+				out << "\tNA\tNA\tNA\tNA\tNA";
+			} else {
+				//hits spread at random over K k-mers leave K(1 - e^(-H/K)) distinct expected; reads piled on a few loci re-hit the same k-mers
+				uint64_t hits = 0;
+				uint64_t distinct = 0;
+				for (const auto & hit : kmerHits[name]) {
+					if (njh::in(hit.first, breadthKmers->second)) {
+						hits += hit.second;
+						++distinct;
+					}
+				}
+				const auto kmers = static_cast<double>(breadthKmers->second.size());
+				const double expected = -kmers * std::expm1(-static_cast<double>(hits) / kmers);
+				out << "\t" << breadthKmers->second.size()
+						<< "\t" << hits
+						<< "\t" << distinct
+						<< "\t" << expected;
+				if (hits > 0) {
+					out << "\t" << distinct / expected;
+				} else {
+					out << "\tNA";
+				}
+			}
+		}
+		out << std::endl;
+	}
+	if (!kmerHitsOut.empty()) {
+		OutputStream hitsOut{OutOptions(kmerHitsOut)};
+		hitsOut << "set\tkmer\treads" << std::endl;
+		for (const auto & name : names) {
+			for (const auto & hit : kmerHits[name]) {
+				hitsOut << name << "\t" << hit.first << "\t" << hit.second << "\n";
+			}
+		}
 	}
 	return 0;
 }

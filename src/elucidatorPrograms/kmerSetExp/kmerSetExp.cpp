@@ -44,6 +44,11 @@ kmerSetExpRunner::kmerSetExpRunner()
             addFunc("rarifySequencesSubSamples", rarifySequencesSubSamples, false),
             addFunc("writeSortedKmers", writeSortedKmers, false),
             addFunc("buildSpeciesKmerDb", buildSpeciesKmerDb, false),
+            addFunc("speciesKeepRegions", speciesKeepRegions, false),
+            addFunc("subsetSpeciesKmerDb", subsetSpeciesKmerDb, false),
+            addFunc("writeSpeciesKmerTables", writeSpeciesKmerTables, false),
+            addFunc("speciesAssignmentMatrix", speciesAssignmentMatrix, false),
+            addFunc("speciesScreenCall", speciesScreenCall, false),
 
 //,
 //
