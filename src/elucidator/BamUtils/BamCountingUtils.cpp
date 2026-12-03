@@ -144,9 +144,9 @@ void increaseCountsForAln(const BamAlignment & bAln,
 		alignerObj.rearrangeObjsLocal(alignerObj.alignObjectA_,
 				alignerObj.alignObjectB_);
 		//a quick check to see if the rearrangement went well
-		/*if(alignerObj.alignObjectB_.seqBase_.seq_ != bAln.AlignedBases){
+		/*if(alignerObj.alignObjectB_.seqBase_.seq_ != bAln.GetAlignedBases()){
 			alignerObj.alignObjectA_.seqBase_.outPutSeqAnsi(std::cerr);
-			auto queryAln = seqInfo(bAln.Name, bAln.AlignedBases);
+			auto queryAln = seqInfo(bAln.Name, bAln.GetAlignedBases());
 			queryAln.outPutSeqAnsi(std::cerr);
 			exit(1);
 		}*/

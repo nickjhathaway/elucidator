@@ -71,7 +71,7 @@ int bamExpRunner::GetKmerCoverageForRegions(const njh::progutils::CmdArgs & inpu
 		setBamFileRegionThrow(bReader, reg);
 		while(bReader.GetNextAlignment(bAln)){
 			if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
-				std::string alignedNoGap = njh::replaceString(bAln.AlignedBases, "-", "");
+				std::string alignedNoGap = njh::replaceString(bAln.GetAlignedBases(), "-", "");
 				for(uint32_t pos : iter::range(alignedNoGap.size() + 1 - kmerLen)){
 					++kmerCoverageCount[alignedNoGap.substr(pos, kmerLen)];
 				}

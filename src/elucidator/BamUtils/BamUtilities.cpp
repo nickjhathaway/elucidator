@@ -135,29 +135,38 @@ void RunCoverageFinderMulti(const RunCoverageFinderMultiPars & pars){
 	BamReader bReaderForRefData;
 	bReaderForRefData.Open(bamFnps.front().string());
 	/**@todo should do a check that all bam fnps have the same ref data*/
-	GenomeRegionSlider slider(bReaderForRefData.GetReferenceData(), pars.window, pars.step);
-
-	auto refDataRaw = bReaderForRefData.GetReferenceData();
-	RefVector refData;
-	for(const auto & refDatum : refDataRaw){
+	// every reference, indexed by RefID, for naming reads; the windows only cover the ones not skipped
+	const RefVector refData = bReaderForRefData.GetReferenceData();
+	RefVector refDataToCover;
+	for(const auto & refDatum : refData){
 		if(!njh::in(refDatum.RefName, pars.chromsToSkip)){
-			refData.emplace_back(refDatum);
+			refDataToCover.emplace_back(refDatum);
 		}
 	}
+	GenomeRegionSlider slider(refDataToCover, pars.window, pars.step);
 	std::function<void()> getCov = [&slider,&bamFnps,&outMut,&out,&refData, &pars](){
+		// open each BAM and load its index once per thread rather than once per window and BAM
+		std::vector<BamReader> readers(bamFnps.size());
+		for(uint32_t bamPos = 0; bamPos < bamFnps.size(); ++bamPos){
+			readers[bamPos].Open(bamFnps[bamPos].string());
+			checkBamOpenThrow(readers[bamPos], bamFnps[bamPos]);
+			readers[bamPos].LocateIndex();
+		}
 		std::vector<GenomicRegion> regions;
 		while(slider.getRegions(regions, pars.regionBatchSize)){
 			std::vector<std::vector<BamFnpRegionPair>> allCoverages;
 			for(const auto & region : regions){
 				std::vector<BamFnpRegionPair> coverages;
-				for(const auto & bamFnp : bamFnps){
+				for(uint32_t bamPos = 0; bamPos < bamFnps.size(); ++bamPos){
+					const auto & bamFnp = bamFnps[bamPos];
 					BamFnpRegionPair coverage(bamFnp, region);
-					BamReader bReader;
-					bReader.Open(bamFnp.string());
-					bReader.LocateIndex();
+					auto & bReader = readers[bamPos];
 					setBamFileRegionThrow(bReader, region);
 					BamAlignment bAln;
-					while(bReader.GetNextAlignmentCore(bAln) && bAln.IsPrimaryAlignment()){
+					while(bReader.GetNextAlignmentCore(bAln)){
+						if(!bAln.IsPrimaryAlignment()){
+							continue;
+						}
 						if(pars.byBases){
 							if(bAln.IsMapped()){
 								GenomicRegion alnRegion(bAln, refData);
@@ -303,18 +312,19 @@ void RunCoverageFinderSingle(const RunCoverageFinderSinglePars & pars){
 	auto bamFnp = pars.bamFnp;
 	njhseq::concurrent::BamReaderPool bPool(pars.bamFnp, pars.numThreads);
 	bPool.openBamFile();
+	// every reference, indexed by RefID, for naming reads; the windows only cover the ones not skipped
 	RefVector refData;
+	RefVector refDataToCover;
 	{
 		auto bReader = bPool.popReader();
-		RefVector refDataRaw = bReader->GetReferenceData();
-		;
-		for(const auto & refDatum : refDataRaw){
+		refData = bReader->GetReferenceData();
+		for(const auto & refDatum : refData){
 			if(!njh::in(refDatum.RefName, pars.chromsToSkip)){
-				refData.emplace_back(refDatum);
+				refDataToCover.emplace_back(refDatum);
 			}
 		}
 	}
-	GenomeRegionSlider slider(refData, pars.window, pars.step);
+	GenomeRegionSlider slider(refDataToCover, pars.window, pars.step);
 	std::function<void()> getCovForBam = [&slider,&bamFnp,
 																				&outMut,&out,
 																				&refData,&pars,
@@ -328,7 +338,10 @@ void RunCoverageFinderSingle(const RunCoverageFinderSinglePars & pars){
 				BamFnpRegionPair coverage(bamFnp, region);
 				setBamFileRegionThrow(*bReader, region);
 				BamAlignment bAln;
-				while(bReader->GetNextAlignmentCore(bAln) && bAln.IsPrimaryAlignment()){
+				while(bReader->GetNextAlignmentCore(bAln)){
+					if(!bAln.IsPrimaryAlignment()){
+						continue;
+					}
 					if(pars.byBases){
 						if(bAln.IsMapped()){
 							GenomicRegion alnRegion(bAln, refData);

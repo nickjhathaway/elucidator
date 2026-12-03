@@ -49,9 +49,9 @@ int bamExpRunner::getMateMapLocationForRegion(const njh::progutils::CmdArgs & in
         if (bAln.IsMateMapped()) {
           out << "\t" << refData[bAln.MateRefID].RefName
               << "\t" << bAln.MatePosition
-              << "\t" << bAln.MatePosition + bAln.AlignedBases.size()
-              << "\t" << njh::pasteAsStr(refData[bAln.MateRefID].RefName,"-", bAln.MatePosition, "-", bAln.MatePosition + bAln.AlignedBases.size())
-              << "\t" << bAln.AlignedBases.size()
+              << "\t" << bAln.MatePosition + bAln.GetAlignedBasesLength()
+              << "\t" << njh::pasteAsStr(refData[bAln.MateRefID].RefName,"-", bAln.MatePosition, "-", bAln.MatePosition + bAln.GetAlignedBasesLength())
+              << "\t" << bAln.GetAlignedBasesLength()
               << "\t" << (bAln.IsMateReverseStrand() ? "-" : "+") 
               << std::endl;
         } else {

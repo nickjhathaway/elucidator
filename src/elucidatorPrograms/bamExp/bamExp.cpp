@@ -1601,7 +1601,7 @@ int bamExpRunner::getInsertSizesStats(const njh::progutils::CmdArgs & inputComma
 		BamAlignment aln;
 		while(regionFactory.genRegion(reg)){
 			setBamFileRegionThrow(*bReader, reg);
-			while (bReader->GetNextAlignmentCore(aln)) {
+			while (bReader->GetNextAlignment(aln)) {
 				//skip alignments that don't start in this region
 				//this way if regions are close to each other it will avoid counting twice
 				if(aln.Position <reg.start_ || aln.Position >= reg.end_){
@@ -1898,7 +1898,7 @@ int bamExpRunner::bamReadProfiling(const njh::progutils::CmdArgs & inputCommands
 			}
 			//get reference name
 			auto rName = refs[bAln.RefID].RefName;
-			auto seq = bAln.AlignedBases;
+			auto seq = bAln.GetAlignedBases();
 			removeChar(seq, '-');
 			double coverage = roundDecPlaces(
 					seq.size() / static_cast<double>(bAln.QueryBases.size()), 3);

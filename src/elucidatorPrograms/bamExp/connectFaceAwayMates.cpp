@@ -288,7 +288,7 @@ int bamExpRunner::connectFaceAwayMatesRegions(
           auto bAlnRegion = GenomicRegion(bAln, refData);
           auto bAlnMateRegion = GenomicRegion(bAln.Name,
                                               refData[bAln.MateRefID].RefName, bAln.MatePosition,
-                                              bAln.MatePosition + bAln.AlignedBases.size(), bAln.IsMateReverseStrand());
+                                              bAln.MatePosition + bAln.GetAlignedBasesLength(), bAln.IsMateReverseStrand());
 
           faceawayRegions.emplace_back(bAlnRegion.genBed3RecordCore());
           faceawayRegions.emplace_back(bAlnMateRegion.genBed3RecordCore());
@@ -384,7 +384,7 @@ int bamExpRunner::connectFaceAwayMatesRegions(
             auto bAlnRegion = GenomicRegion(bAln, refData);
             auto bAlnMateRegion = GenomicRegion(bAln.Name,
                                                 refData[bAln.MateRefID].RefName, bAln.MatePosition,
-                                                bAln.MatePosition + bAln.AlignedBases.size(), bAln.IsMateReverseStrand());
+                                                bAln.MatePosition + bAln.GetAlignedBasesLength(), bAln.IsMateReverseStrand());
             std::unordered_set<uint32_t> baln_nodes;
             std::unordered_set<uint32_t> mate_nodes;
             for(const auto & nEnum : iter::enumerate(graph.nodes_)) {
