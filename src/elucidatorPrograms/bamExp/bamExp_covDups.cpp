@@ -140,7 +140,7 @@ int bamExpRunner::bamMulticovBases(const njh::progutils::CmdArgs & inputCommands
 			std::vector<std::shared_ptr<BamFnpRegionPair>> currentBamRegionsPairs;
 			GenomicRegion region;
 			auto bReader = bamPool.popReader();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			auto refData = bReader->GetReferenceData();
 
 			while(regionsQueue.getVal(region)){
@@ -157,7 +157,6 @@ int bamExpRunner::bamMulticovBases(const njh::progutils::CmdArgs & inputCommands
 						}
 						//only try to find and adjust for the mate's overlap if is mapped and could possibly fall within the region
 						if(!dontHandlePairs && bAln.IsPaired() && bAln.IsMateMapped() && bAln.MatePosition < val->region_.end_){
-							bAln.BuildCharData();
 							if(bCache.has(bAln.Name)){
 								//get and adjust current read region
 								GenomicRegion alnRegion(bAln, refData);
@@ -368,13 +367,13 @@ int bamExpRunner::bamDupCounts(const njh::progutils::CmdArgs & inputCommands){
 	std::function<void()> getCov = [&pairsList](){
 		std::shared_ptr<BamFnpRegionPair> val;
 		while(pairsList.getVal(val)){
-			BamTools::BamReader bReader;
+			BamReader bReader;
 
 			bReader.Open(val->bamFnp_.string());
 			bReader.LocateIndex();
 			setBamFileRegionThrow(bReader, val->region_);
 			auto refData = bReader.GetReferenceData();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
 					++val->totalReads_;

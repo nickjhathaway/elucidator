@@ -101,8 +101,8 @@ inline ExtractCountsRaw rawWriteExtractReadsFromBamOnlyMapped(const bfs::path &b
 																											 const OutOptions &outOpts,
 																											 bool keepRefStrainDir = false) {
 	ExtractCountsRaw ret;
-	BamTools::BamReader bReader;
-	BamTools::BamAlignment bAln;
+	BamReader bReader;
+	BamAlignment bAln;
 	bReader.Open(bamFnp.string());
 	checkBamOpenThrow(bReader, bamFnp);
 	//loadBamIndexThrow(bReader);

@@ -433,8 +433,8 @@ void RoughIlluminaProfiler::addOther(const RoughIlluminaProfiler & other){
 }
 
 void RoughIlluminaProfiler::increaseCounts(
-		const BamTools::BamAlignment & bAln,
-		const BamTools::RefVector & refData,
+		const BamAlignment & bAln,
+		const RefVector & refData,
 		TwoBit::TwoBitFile & tReader) {
 	AlignmentResults res(bAln, refData);
 	res.setRefSeq(tReader);

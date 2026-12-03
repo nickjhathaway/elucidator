@@ -110,7 +110,7 @@ bool determinQualityIonTorrent(aligner & alignerObj, uint32_t hRunSize,
 	}
 }
 
-void increaseCountsForAln(const BamTools::BamAlignment & bAln,
+void increaseCountsForAln(const BamAlignment & bAln,
 		const std::string & rName, RefCounter & counter, aligner & alignerObj,
 		uint32_t qualCutOff, bool ionTorrent, bool reAlignTorrent, uint32_t hRunSize,
 		uint64_t & highQualityBases, uint64_t & lowQualityBases, bool debug, uint32_t readPosCutOff,
@@ -254,7 +254,7 @@ void extractRef(
 		}
 		auto refId = reader->GetReferenceID(refName);
 		auto refData = reader->GetReferenceData();
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		if(verbose){
 			std::cout <<"[" << std::this_thread::get_id() << "]: Setting region" << std::endl;
 		}

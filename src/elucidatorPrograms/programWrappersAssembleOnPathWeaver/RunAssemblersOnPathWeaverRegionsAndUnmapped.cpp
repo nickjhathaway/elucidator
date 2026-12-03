@@ -2175,11 +2175,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPolyteOnPathWeaverRegionsAndUn
 	uint32_t insertSize = 0;
 	double insertSizeSD = 0;
 	{
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(extractBam.string());
 		//checkBamOpenThrow(bReader, extractionBam);
 		std::vector<uint32_t> currentInsertSizes;
-		BamTools::BamAlignment aln;
+		BamAlignment aln;
 
 		while (bReader.GetNextAlignmentCore(aln)) {
 			//skip alignments that don't start in this region
@@ -2434,11 +2434,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPRICEOnPathWeaverRegionsAndUnm
 	bfs::path extractBam = njh::files::make_path(utility.inputPars_.pwOutputDir_, "originalExtractionFiles", "extracted.bam");
 	uint32_t insertSize = 0;
 	{
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(extractBam.string());
 		//checkBamOpenThrow(bReader, extractionBam);
 		std::vector<uint32_t> currentInsertSizes;
-		BamTools::BamAlignment aln;
+		BamAlignment aln;
 
 		while (bReader.GetNextAlignmentCore(aln)) {
 			//skip alignments that don't start in this region

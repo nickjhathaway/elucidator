@@ -59,14 +59,14 @@ int bamExpRunner::GetKmerCoverageForRegions(const njh::progutils::CmdArgs & inpu
 	std::unordered_map<std::string, uint64_t> kmerCoverageCount;
 
 	TwoBit::TwoBitFile tReader(twoBitFnp);
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
 	bReader.LocateIndex();
 
 	auto regions = gatherRegions(bedFnp.string(), "", setUp.pars_.verbose_);
 	OutputStream out(outOpts);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	for (const auto & reg : regions) {
 		setBamFileRegionThrow(bReader, reg);
 		while(bReader.GetNextAlignment(bAln)){

@@ -3597,11 +3597,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPolyteOnPathWeaverRegions(cons
 			double insertSizeSD = 0;
 
 			{
-				BamTools::BamReader bReader;
+				BamReader bReader;
 				bReader.Open(extractBam.string());
 				//checkBamOpenThrow(bReader, extractionBam);
 				std::vector<uint32_t> currentInsertSizes;
-				BamTools::BamAlignment aln;
+				BamAlignment aln;
 
 				while (bReader.GetNextAlignmentCore(aln)) {
 					//skip alignments that don't start in this region
@@ -4945,11 +4945,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPRICEOnPathWeaverRegions(const
 			uint32_t insertSize = 0;
 			{
 
-				BamTools::BamReader bReader;
+				BamReader bReader;
 				bReader.Open(extractBam.string());
 				//checkBamOpenThrow(bReader, extractionBam);
 				std::vector<uint32_t> currentInsertSizes;
-				BamTools::BamAlignment aln;
+				BamAlignment aln;
 
 				while (bReader.GetNextAlignmentCore(aln)) {
 					//skip alignments that don't start in this region

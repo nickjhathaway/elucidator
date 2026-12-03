@@ -2308,7 +2308,7 @@ int bedExpRunner::reorientBasedOnSingleReadsOrientationCounts(const njh::proguti
 	njh::concurrent::LockableQueue<std::shared_ptr<Bed6RecordCore>> bedQueue(beds);
 	std::function<void()> refineRegions =[&bamPool,&bedQueue,&debug](){
 		std::shared_ptr<Bed6RecordCore> region;
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		while(bedQueue.getVal(region)){
 			auto bamReader = bamPool.popReader();
 			setBamFileRegionThrow(*bamReader, *region);

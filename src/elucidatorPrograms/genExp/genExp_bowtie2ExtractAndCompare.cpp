@@ -139,10 +139,10 @@ int genExpRunner::bowtie2ExtractAndCompareMultiple(const njh::progutils::CmdArgs
 
 
 		//extract locations and mapping stats
-		BamTools::BamAlignment bAln;
-		std::unordered_map<std::string, std::vector<BamTools::BamAlignment>> bamAligns;
+		BamAlignment bAln;
+		std::unordered_map<std::string, std::vector<BamAlignment>> bamAligns;
 		std::unordered_set<std::string> mappedReads;
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(seqOpts.out_.outFilename_.string());
 		checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 		auto refData = bReader.GetReferenceData();
@@ -479,11 +479,11 @@ int genExpRunner::bowtie2ExtractAndCompare(const njh::progutils::CmdArgs & input
 	bowtie2AlignLogOut << njh::json::toJson(runOut) << std::endl;
 	//extract locations and mapping stats
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
-	std::unordered_map<std::string, std::vector<BamTools::BamAlignment>> bamAligns;
-	std::vector<BamTools::BamAlignment> unmapped;
-	BamTools::BamReader bReader;
+	std::unordered_map<std::string, std::vector<BamAlignment>> bamAligns;
+	std::vector<BamAlignment> unmapped;
+	BamReader bReader;
 	bReader.Open(seqOpts.out_.outFilename_.string());
 	checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 	auto refData = bReader.GetReferenceData();

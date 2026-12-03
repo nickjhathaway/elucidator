@@ -50,7 +50,7 @@ int readSimulatorRunner::createIlluminaErrorProfile(
 	setUp.setOption(twoBitFnp, "--twoBitFnp", "2bit file for genome aligned to", true);
 	setUp.finishSetUp(std::cout);
 	setUp.startARunLog(setUp.pars_.directoryName_);
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
 	loadBamIndexThrow(bReader);
@@ -74,7 +74,7 @@ int readSimulatorRunner::createIlluminaErrorProfile(
 			GenomicRegion region;
 			TwoBit::TwoBitFile tReader(twoBitFnp);
 			auto bReader = bamPools.popReader();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			RoughIlluminaProfiler currentProfiler;
 			while(regionsQueue.getVal(region)){
 				if(setUp.pars_.verbose_){
@@ -97,7 +97,7 @@ int readSimulatorRunner::createIlluminaErrorProfile(
 		};
 		njh::concurrent::runVoidFunctionThreaded(increaseCount, numThreads);
 	}else{
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		while (bReader.GetNextAlignment(bAln)) {
 			if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
 				if(bAln.GetEndPosition() - bAln.Position > lengthLimit){

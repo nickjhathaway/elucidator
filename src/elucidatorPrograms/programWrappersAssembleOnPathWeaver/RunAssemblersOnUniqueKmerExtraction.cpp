@@ -2203,11 +2203,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPolyteOnUniqueKmerExtraction(c
 
 
 	// {
-	// 	BamTools::BamReader bReader;
+	// 	BamReader bReader;
 	// 	bReader.Open(extractBam.string());
 	// 	//checkBamOpenThrow(bReader, extractionBam);
 	// 	std::vector<uint32_t> currentInsertSizes;
-	// 	BamTools::BamAlignment aln;
+	// 	BamAlignment aln;
 	//
 	// 	while (bReader.GetNextAlignmentCore(aln)) {
 	// 		//skip alignments that don't start in this region
@@ -2462,11 +2462,11 @@ int programWrappersAssembleOnPathWeaverRunner::runPRICEOnUniqueKmerExtraction(co
 	// // get insert size
 	// bfs::path extractBam = njh::files::make_path(utility.inputPars_.pwOutputDir_, "originalExtractionFiles", "extracted.bam");
 	// {
-	// 	BamTools::BamReader bReader;
+	// 	BamReader bReader;
 	// 	bReader.Open(extractBam.string());
 	// 	//checkBamOpenThrow(bReader, extractionBam);
 	// 	std::vector<uint32_t> currentInsertSizes;
-	// 	BamTools::BamAlignment aln;
+	// 	BamAlignment aln;
 	//
 	// 	while (bReader.GetNextAlignmentCore(aln)) {
 	// 		//skip alignments that don't start in this region

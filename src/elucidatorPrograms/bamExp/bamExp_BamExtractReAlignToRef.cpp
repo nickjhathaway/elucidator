@@ -44,7 +44,7 @@ int bamExpRunner::BamExtractReAlignToRef(const njh::progutils::CmdArgs & inputCo
 	setUp.finishSetUp(std::cout);
 
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
@@ -52,7 +52,7 @@ int bamExpRunner::BamExtractReAlignToRef(const njh::progutils::CmdArgs & inputCo
 
 	TwoBit::TwoBitFile tReader(twoBitFnp);
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 //	aligner alignerObj(500, gapPars, substituteMatrix(match,mismatch));
 //

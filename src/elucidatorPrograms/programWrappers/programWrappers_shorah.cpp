@@ -188,11 +188,11 @@ int programWrapperRunner::runShorahAmplian(
 		auto bed = getBed3s(bedFnp);
 		reg = GenomicRegion(*(bed.front()));
 	}else{
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(initialAlignOpts.out_.outName().string());
 		checkBamOpenThrow(bReader, initialAlignOpts.out_.outName().string());
-		BamTools::BamAlignment bAln;
-		std::vector<BamTools::BamAlignment> bAlns;
+		BamAlignment bAln;
+		std::vector<BamAlignment> bAlns;
 		auto refIds = bReader.GetReferenceData();
 		while (bReader.GetNextAlignment(bAln)) {
 			if (bAln.IsMapped()) {

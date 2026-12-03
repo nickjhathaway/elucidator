@@ -46,6 +46,7 @@ bamExpRunner::bamExpRunner()
 					 addFunc("getInsertSizesStats", getInsertSizesStats, false),
 					 addFunc("BamExtractReadsFromRegion", BamExtractReadsFromRegion, false),
 					 addFunc("printBamRefIds", printBamRefIds, false),
+					 addFunc("mergeBams", mergeBams, false),
 					 addFunc("bamToBed", bamToBed, false),
 					 addFunc("getUnmappedAlnsFromBam", getUnmappedAlnsFromBam, false),
 					 addFunc("getMateMapStatus", getMateMapStatus, false),
@@ -134,7 +135,7 @@ int bamExpRunner::printHeaderRefIndexes(
 	setUp.finishSetUp(std::cout);
 
 	njh::files::checkExistenceThrow(bamFnp, __PRETTY_FUNCTION__);
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(bamFnp.string());
 	OutputStream out(outOpts);
 	auto refData = bReader.GetReferenceData();
@@ -174,7 +175,7 @@ int bamExpRunner::genBedFromMappedGenome(
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(bamFnp.string());
 	checkBamOpenThrow(bReader, bamFnp);
 	auto refData = bReader.GetReferenceData();
@@ -248,8 +249,8 @@ int bamExpRunner::determineRegion(
 	//get regions
 	if(individual){
 		auto bamFnp = bamFnps.begin()->second;
-		BamTools::BamReader bReader;
-		BamTools::BamAlignment bAln;
+		BamReader bReader;
+		BamAlignment bAln;
 		bReader.Open(bamFnp.string());
 		checkBamOpenThrow(bReader, bamFnp.string());
 		auto refDAta = bReader.GetReferenceData();
@@ -405,8 +406,8 @@ int bamExpRunner::determineRegionLastz(
 	//
 	// 	VecStr added;
 	// 	auto bamFnp = bamFnps.begin()->second;
-	// 	BamTools::BamReader bReader;
-	// 	BamTools::BamAlignment bAln;
+	// 	BamReader bReader;
+	// 	BamAlignment bAln;
 	// 	bReader.Open(bamFnp.string());
 	// 	checkBamOpenThrow(bReader, bamFnp.string());
 	// 	auto refDAta = bReader.GetReferenceData();
@@ -474,8 +475,8 @@ int bamExpRunner::outputSoftClipCounts(const njh::progutils::CmdArgs & inputComm
 
 
 	checkBamFilesForIndexesAndAbilityToOpen({bam});
-	BamTools::BamReader bReader;
-	BamTools::BamAlignment bAln;
+	BamReader bReader;
+	BamAlignment bAln;
 	bReader.Open(bam);
 	bReader.LocateIndex();
 	auto refData = bReader.GetReferenceData();
@@ -622,11 +623,11 @@ int bamExpRunner::bamMulticov(const njh::progutils::CmdArgs & inputCommands){
 	std::function<void()> getCov = std::function<void()>([&pairsList](){
 		std::shared_ptr<BamFnpRegionPair> val;
 		while(pairsList.getVal(val)){
-			BamTools::BamReader bReader;
+			BamReader bReader;
 			bReader.Open(val->bamFnp_.string());
 			bReader.LocateIndex();
 			setBamFileRegionThrow(bReader, val->region_);
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(bAln.IsMapped()){
 					val->coverage_ += 1;
@@ -797,13 +798,13 @@ int bamExpRunner::bamMultiPairStats(const njh::progutils::CmdArgs & inputCommand
 	std::function<void()> getCov = [&pairsList,&insertSizeCutOff,&percentInRegion](){
 		std::shared_ptr<BamFnpRegionPair> val;
 		while(pairsList.getVal(val)){
-			BamTools::BamReader bReader;
+			BamReader bReader;
 
 			bReader.Open(val->bamFnp_.string());
 			bReader.LocateIndex();
 			auto refData = bReader.GetReferenceData();
 			setBamFileRegionThrow(bReader, val->region_);
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(!bAln.IsPrimaryAlignment()){
 					continue;
@@ -999,12 +1000,12 @@ int bamExpRunner::bamCov(const njh::progutils::CmdArgs & inputCommands){
 		GenomicRegion val;
 		while(regionsQueue.getVal(val)){
 
-			BamTools::BamReader bReader;
+			BamReader bReader;
 			bReader.Open(bamFnp.string());
 			bReader.LocateIndex();
 			setBamFileRegionThrow(bReader, val);
 			auto refData = bReader.GetReferenceData();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			uint64_t coverage = 0;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
@@ -1096,12 +1097,12 @@ int bamExpRunner::bamCovBasesRough(const njh::progutils::CmdArgs & inputCommands
 		GenomicRegion val;
 		while(regionsQueue.getVal(val)){
 
-			BamTools::BamReader bReader;
+			BamReader bReader;
 			bReader.Open(bamFnp.string());
 			bReader.LocateIndex();
 			setBamFileRegionThrow(bReader, val);
 			auto refData = bReader.GetReferenceData();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			uint64_t coverage = 0;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
@@ -1218,12 +1219,12 @@ int bamExpRunner::bamMulticovBasesRough(const njh::progutils::CmdArgs & inputCom
 	std::function<void()> getCov = [&pairsList,&countDups,&mapQualityCutOff](){
 		std::shared_ptr<BamFnpRegionPair> val;
 		while(pairsList.getVal(val)){
-			BamTools::BamReader bReader;
+			BamReader bReader;
 			bReader.Open(val->bamFnp_.string());
 			bReader.LocateIndex();
 			setBamFileRegionThrow(bReader, val->region_);
 			auto refData = bReader.GetReferenceData();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			while(bReader.GetNextAlignmentCore(bAln)){
 				if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
 					if(bAln.IsDuplicate() && !countDups){
@@ -1312,13 +1313,13 @@ int bamExpRunner::bamToBed(const njh::progutils::CmdArgs & inputCommands){
 
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
 	OutputStream out(setUp.pars_.ioOptions_.out_);
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	auto refData = bReader.GetReferenceData();
 	while(bReader.GetNextAlignment(bAln)){
 		if(bAln.IsMapped()){
@@ -1363,14 +1364,14 @@ int bamExpRunner::mergeBedRegionFromBam(const njh::progutils::CmdArgs & inputCom
 	setUp.pars_.ioOptions_.out_.outFileFormat_ = "bed";
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
 	std::ofstream outBed;
 	std::ostream out(determineOutBuf(outBed, setUp.pars_.ioOptions_.out_));
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	auto refData = bReader.GetReferenceData();
 	std::unordered_map<std::string, std::unordered_map<uint32_t, uint32_t>> coverage;
 	std::vector<GenomicRegion> regionsRev;
@@ -1449,14 +1450,14 @@ int bamExpRunner::getBestBedRegionFromBam(const njh::progutils::CmdArgs & inputC
 	setUp.pars_.ioOptions_.out_.outFileFormat_ = "bed";
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
 	std::ofstream outBed;
 	std::ostream out(determineOutBuf(outBed, setUp.pars_.ioOptions_.out_));
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	auto refData = bReader.GetReferenceData();
 	std::unordered_map<std::string, std::unordered_map<uint32_t, uint32_t>> coverage;
 	while(bReader.GetNextAlignment(bAln)){
@@ -1597,7 +1598,7 @@ int bamExpRunner::getInsertSizesStats(const njh::progutils::CmdArgs & inputComma
 		auto bReader = bPool.popReader();
 		GenomicRegion reg;
 		std::unordered_map<std::string, std::vector<uint32_t>> currentInsertSizes;
-		BamTools::BamAlignment aln;
+		BamAlignment aln;
 		while(regionFactory.genRegion(reg)){
 			setBamFileRegionThrow(*bReader, reg);
 			while (bReader->GetNextAlignmentCore(aln)) {
@@ -1616,7 +1617,6 @@ int bamExpRunner::getInsertSizesStats(const njh::progutils::CmdArgs & inputComma
 						}
 						++totalCount;
 						std::string readGroupName = "none";
-						aln.BuildCharData();
 						aln.GetTag("RG", readGroupName);
 						currentInsertSizes[readGroupName].emplace_back(std::abs(aln.InsertSize));
 					}
@@ -1682,7 +1682,7 @@ int bamExpRunner::printBamRefIds(const njh::progutils::CmdArgs & inputCommands) 
 
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader,setUp.pars_.ioOptions_.firstName_.string());
 	auto refData = bReader.GetReferenceData();
@@ -1704,7 +1704,7 @@ int bamExpRunner::BamRefIdsToBed(const njh::progutils::CmdArgs & inputCommands) 
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(bamFnp.string());
 	checkBamOpenThrow(bReader,bamFnp.string());
 	auto refData = bReader.GetReferenceData();
@@ -1865,8 +1865,8 @@ int bamExpRunner::bamReadProfiling(const njh::progutils::CmdArgs & inputCommands
 	setUp.finishSetUp(std::cout);
 	setUp.startARunLog(setUp.pars_.directoryName_);
 
-	BamTools::BamReader bReader;
-	BamTools::BamAlignment bAln;
+	BamReader bReader;
+	BamAlignment bAln;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	if (!bReader.IsOpen()) {
 		std::cerr << "Error in opening " << setUp.pars_.ioOptions_.firstName_

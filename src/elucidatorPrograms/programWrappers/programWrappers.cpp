@@ -25,6 +25,7 @@
 
 
 #include "programWrappers.hpp"
+#include <njhseq/HtsUtils.h>
 #include "elucidator/objects/BioDataObject.h"
 #include "elucidator/BamToolsUtils.h"
 
@@ -976,7 +977,7 @@ int programWrapperRunner::runBwaOnTrimmomaticOutputPE(const njh::progutils::CmdA
 	setUp.setOption(removeIntermediateFiles, "--removeIntermediateFiles", "remove the intermediate bam files and just keep the ");
 	setUp.finishSetUp(std::cout);
 	BioCmdsUtils bioRunner(setUp.pars_.verbose_);
-	njh::sys::requireExternalProgramsThrow(VecStr{"bwa", "bamtools", "samtools"});
+	njh::sys::requireExternalProgramsThrow(VecStr{"bwa", "samtools"});
 	bfs::path inputUnpairedFirstMates = njh::files::make_path(trimStub.string() + "_1_unpaired.fastq");
 	bfs::path inputUnpairedSecondMates = njh::files::make_path(trimStub.string() + "_2_unpaired.fastq");
 	bfs::path inputPairedFirstMates = njh::files::make_path(trimStub.string() + "_1.fastq");
@@ -1086,16 +1087,14 @@ int programWrapperRunner::runBwaOnTrimmomaticOutputPE(const njh::progutils::CmdA
 			<< " | samtools sort -@ " << numThreads << " -o " << pairedSortedBam;
 
 
-	std::stringstream bamtoolsMergeAndIndexCmd;
-	bamtoolsMergeAndIndexCmd << "bamtools merge " << " -in " << pairedSortedBam;
+	std::vector<std::string> bamsToMerge;
+	bamsToMerge.emplace_back(bfs::path(pairedSortedBam).string());
 	if(bfs::exists(inputUnpairedFirstMates)){
-		bamtoolsMergeAndIndexCmd << " -in " <<  unpairedFirstMatesSortedBam;
+		bamsToMerge.emplace_back(bfs::path(unpairedFirstMatesSortedBam).string());
 	}
 	if(bfs::exists(inputUnpairedSecondMates)){
-		bamtoolsMergeAndIndexCmd << " -in " <<  unpairedSecondMatesSortedBam;
+		bamsToMerge.emplace_back(bfs::path(unpairedSecondMatesSortedBam).string());
 	}
-	bamtoolsMergeAndIndexCmd << " -out " << outputFnp
-			<< " && samtools index " << outputFnp;
 
 	if(needToRun){
 		bfs::path logFnp = njh::files::make_path(outputDir, "alignTrimoOutputs_" + sampName + "_" + njh::getCurrentDate() + "_log.json");
@@ -1120,9 +1119,12 @@ int programWrapperRunner::runBwaOnTrimmomaticOutputPE(const njh::progutils::CmdA
 		BioCmdsUtils::checkRunOutThrow(pairedRunOutput, __PRETTY_FUNCTION__);
 		runOutputs["bwa-paired"] = pairedRunOutput;
 		if(bfs::exists(unpairedFirstMatesSortedBam) || bfs::exists(unpairedSecondMatesSortedBam)){
-			auto bamtoolsMergeAndIndexRunOutput = njh::sys::run({bamtoolsMergeAndIndexCmd.str()});
-			BioCmdsUtils::checkRunOutThrow(bamtoolsMergeAndIndexRunOutput, __PRETTY_FUNCTION__);
-			runOutputs["bamtools-merge-index"] = bamtoolsMergeAndIndexRunOutput;
+			BamMergePars mergePars;
+			mergePars.numThreads = numThreads;
+			mergePars.overWrite = true;
+			auto mergeAndIndexRunOutput = runMergeSortedBams(bamsToMerge, outputFnp.string(), mergePars);
+			BioCmdsUtils::checkRunOutThrow(mergeAndIndexRunOutput, __PRETTY_FUNCTION__);
+			runOutputs["merge-index"] = mergeAndIndexRunOutput;
 		}else{
 			std::stringstream ss;
 			ss << "samtools index " << outputFnp;

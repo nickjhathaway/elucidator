@@ -24,7 +24,6 @@
 #include "elucidator/BioRecordsUtils.h"
 #include "elucidator/common.h"
 #include "elucidator/concurrency.h"
-#include "elucidator/filesystem.h"
 #include "elucidator/helpers.h"
 #include "elucidator/objects.h"
 #include "elucidator/seqToolsUtils.h"

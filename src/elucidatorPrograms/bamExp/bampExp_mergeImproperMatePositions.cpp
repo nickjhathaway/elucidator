@@ -30,13 +30,13 @@ int bamExpRunner::mergeImproperMatePositions(
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
 	auto refData = bReader.GetReferenceData();
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	auto regions = bedPtrsToGenomicRegs(getBeds(bedFnp));
 	OutputStream out(outOpts);

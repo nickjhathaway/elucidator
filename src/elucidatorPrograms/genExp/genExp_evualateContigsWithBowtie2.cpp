@@ -192,15 +192,15 @@ int genExpRunner::extractFromGenomesAndCompare(const njh::progutils::CmdArgs & i
 		bfs::path genomeDir = njh::files::make_path(setUp.pars_.directoryName_, genome.first);
 		auto bowtie2AlignedFnp = njh::files::make_path(genomeDir, "alignedSeqsBowtie2.sorted.bam");
 		auto lastzAlignedFnp = njh::files::make_path(genomeDir, "alignedSeqsLastz.sorted.bam");
-		std::unordered_map<std::string, std::vector<BamTools::BamAlignment>> bamAligns;
+		std::unordered_map<std::string, std::vector<BamAlignment>> bamAligns;
 		std::unordered_set<std::string> mappedReads;
-		BamTools::RefVector refData;
+		RefVector refData;
 		if(bfs::exists(bowtie2AlignedFnp)){
 			auto seqOpts = setUp.pars_.ioOptions_;
 			seqOpts.out_.outFilename_ = bowtie2AlignedFnp;
 			//extract locations and mapping stats
-			BamTools::BamAlignment bAln;
-			BamTools::BamReader bReader;
+			BamAlignment bAln;
+			BamReader bReader;
 			bReader.Open(seqOpts.out_.outFilename_.string());
 			checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 			refData = bReader.GetReferenceData();
@@ -217,8 +217,8 @@ int genExpRunner::extractFromGenomesAndCompare(const njh::progutils::CmdArgs & i
 			auto seqOpts = setUp.pars_.ioOptions_;
 			seqOpts.out_.outFilename_ = lastzAlignedFnp;
 			//extract locations and mapping stats
-			BamTools::BamAlignment bAln;
-			BamTools::BamReader bReader;
+			BamAlignment bAln;
+			BamReader bReader;
 			bReader.Open(seqOpts.out_.outFilename_.string());
 			checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 			refData = bReader.GetReferenceData();
@@ -1310,15 +1310,15 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 		bfs::path genomeDir = njh::files::make_path(setUp.pars_.directoryName_, genome.first);
 		auto bowtie2AlignedFnp = njh::files::make_path(genomeDir, "alignedSeqsBowtie2.sorted.bam");
 		auto lastzAlignedFnp = njh::files::make_path(genomeDir, "alignedSeqsLastz.sorted.bam");
-		std::unordered_map<std::string, std::vector<BamTools::BamAlignment>> bamAligns;
+		std::unordered_map<std::string, std::vector<BamAlignment>> bamAligns;
 		std::unordered_set<std::string> mappedReads;
-		BamTools::RefVector refData;
+		RefVector refData;
 		if(bfs::exists(bowtie2AlignedFnp)){
 			auto seqOpts = setUp.pars_.ioOptions_;
 			seqOpts.out_.outFilename_ = bowtie2AlignedFnp;
 			//extract locations and mapping stats
-			BamTools::BamAlignment bAln;
-			BamTools::BamReader bReader;
+			BamAlignment bAln;
+			BamReader bReader;
 			bReader.Open(seqOpts.out_.outFilename_.string());
 			checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 			refData = bReader.GetReferenceData();
@@ -1334,8 +1334,8 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 			auto seqOpts = setUp.pars_.ioOptions_;
 			seqOpts.out_.outFilename_ = lastzAlignedFnp;
 			//extract locations and mapping stats
-			BamTools::BamAlignment bAln;
-			BamTools::BamReader bReader;
+			BamAlignment bAln;
+			BamReader bReader;
 			bReader.Open(seqOpts.out_.outFilename_.string());
 			checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 

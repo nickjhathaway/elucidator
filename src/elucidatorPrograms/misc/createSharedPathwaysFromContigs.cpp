@@ -910,8 +910,8 @@ GenomicRegion determineRefSeqLocation(const seqInfo & refSeq,
 			bamFnps[output.first] = output.second.alignedFnp_;
 		}
 		auto bamFnp = bamFnps.begin()->second;
-		BamTools::BamReader bReader;
-		BamTools::BamAlignment bAln;
+		BamReader bReader;
+		BamAlignment bAln;
 		bReader.Open(bamFnp.string());
 		checkBamOpenThrow(bReader, bamFnp.string());
 		auto refDAta = bReader.GetReferenceData();

@@ -46,15 +46,15 @@ int bamExpRunner::BamRenameRefHeader(const njh::progutils::CmdArgs & inputComman
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
-	BamTools::BamReader bReaderOther;
+	BamReader bReaderOther;
 	bReaderOther.Open(otherBam.string());
 	checkBamOpenThrow(bReaderOther, otherBam.string());
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	if("" == outOpts.outFilename_){
 		outOpts.outFilename_ = njh::files::prependFileBasename(setUp.pars_.ioOptions_.firstName_, "renamed_");
 	}
@@ -74,19 +74,20 @@ int bamExpRunner::BamRenameRefHeader(const njh::progutils::CmdArgs & inputComman
 	if (otherRefData.size() == currentRefData.size()) {
 		//check to see if same header
 		int32_t numberOfHits = 0;
-		for (auto sIter = bReaderOther.GetConstSamHeader().Sequences.Begin();
-				sIter != bReaderOther.GetConstSamHeader().Sequences.End(); ++sIter) {
-			for (auto currentSIter = bReader.GetConstSamHeader().Sequences.Begin();
-					currentSIter != bReader.GetConstSamHeader().Sequences.End(); ++currentSIter) {
-				if((*sIter) == (*currentSIter)){
+		// a reference matches when its name and length match (BamTools also compared the other @SQ fields)
+		const auto otherSeqs = bReaderOther.GetHeader().Sequences;
+		const auto currentSeqs = bReader.GetHeader().Sequences;
+		for (const auto & otherSeq : otherSeqs) {
+			for (const auto & currentSeq : currentSeqs) {
+				if (otherSeq.RefName == currentSeq.RefName && otherSeq.RefLength == currentSeq.RefLength) {
 					++numberOfHits;
 					break;
 				}
 			}
 		}
-		if(numberOfHits != bReaderOther.GetConstSamHeader().Sequences.Size()){
+		if(numberOfHits != static_cast<int32_t>(otherSeqs.size())){
 			std::stringstream ss;
-			ss << __PRETTY_FUNCTION__ << ", error was expecting to get " << bReaderOther.GetConstSamHeader().Sequences.Size() << " hits while checking references data match up but got " << numberOfHits << " instead" << "\n";
+			ss << __PRETTY_FUNCTION__ << ", error was expecting to get " << otherSeqs.size() << " hits while checking references data match up but got " << numberOfHits << " instead" << "\n";
 			throw std::runtime_error{ss.str()};
 		}
 		bool sameRefDataOrder = true;
@@ -123,9 +124,9 @@ int bamExpRunner::BamRenameRefHeader(const njh::progutils::CmdArgs & inputComman
 		throw std::runtime_error { ss.str() };
 	}
 
-	BamTools::BamWriter bWriter;
+	BamWriter bWriter;
 	auto outHeader = bReader.GetHeader();
-	outHeader.Sequences = bReaderOther.GetHeader().Sequences;
+	outHeader.SetSequences(bReaderOther.GetHeader().Sequences);
 	bWriter.Open(outOpts.outName().string(), outHeader, otherRefData);
 
 	while(bReader.GetNextAlignment(bAln)){
@@ -148,10 +149,10 @@ int bamExpRunner::appendReadGroupToName(
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	if("" == outOpts.outFilename_){
 		outOpts.outFilename_ = njh::files::prependFileBasename(setUp.pars_.ioOptions_.firstName_, "renamed_");
 	}
@@ -160,11 +161,11 @@ int bamExpRunner::appendReadGroupToName(
 		ss << __PRETTY_FUNCTION__ << ", error " << outOpts.outName() << " already exists, use --overWrite to over write it" << "\n";
 		throw std::runtime_error{ss.str()};
 	}
-	BamTools::BamWriter bWriter;
+	BamWriter bWriter;
 	bWriter.Open(outOpts.outName().string(), bReader.GetHeader(), bReader.GetReferenceData());
 	auto header = bReader.GetHeader();
 	std::unordered_map<std::string,std::string> readGroupKeys;
-	if(header.ReadGroups.IsEmpty()){
+	if(header.ReadGroups.empty()){
 		std::stringstream ss;
 		ss << __PRETTY_FUNCTION__ << ", error " << outOpts.outName() << " header doesn't contain any read group(RG) information" << "\n";
 		throw std::runtime_error{ss.str()};

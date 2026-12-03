@@ -38,8 +38,8 @@ int bamExpRunner::BamFilterAlnsOnLenAndQual(const njh::progutils::CmdArgs & inpu
 
 	ReadCheckerQualCheck qualChecker(qualCheck, qualCheckCutOff, false);
 
-	BamTools::BamReader bReader;
-	BamTools::BamAlignment bAln;
+	BamReader bReader;
+	BamAlignment bAln;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
 	loadBamIndexThrow(bReader);

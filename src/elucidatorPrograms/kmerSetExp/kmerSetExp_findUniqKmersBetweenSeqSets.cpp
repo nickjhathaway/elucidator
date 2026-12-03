@@ -136,7 +136,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlns(const njh::proguti
 	const auto invIndex = UniqueKmerSetHelper::getUsableInvertedIndex(uniqueKmersPerSet, useInvertedKmerIndex);
 	std::function<void()> readInComp = [&bamReader, &uniqueKmersPerSet, &tally, &mut, &klen, &includeRevComp, &invIndex]() {
 		UniqueKmerSetHelper::KmerSetTally currentTally;
-		std::vector<BamTools::BamAlignment> alns;
+		std::vector<BamAlignment> alns;
 		while(bamReader.readNextAlnBatch(alns, 10000)){
 			for(const auto & bAln : alns){
 				if(bAln.IsPrimaryAlignment() && !bAln.IsMapped()){
@@ -321,13 +321,13 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInRegionsAlnsBestSet(const njh::p
 					seqOut.addReader(name, single_seqOutOpts);
 				}
 			}
-			BamTools::BamReader bamReader;
+			BamReader bamReader;
 			bamReader.Open(bam.string());
 			bamReader.LocateIndex();
 			checkBamOpenThrow(bamReader, bam);
 			std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> matchingCounts;
 			uint64_t totalInput = 0;
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			for(const auto & reg : regions){
 				setBamFileRegionThrow(bamReader, GenomicRegion(*reg));
 				while(bamReader.GetNextAlignment(bAln)){
@@ -438,7 +438,7 @@ int kmerSetExpRunner::countingUniqKmersFromSetsInUnmappedAlnsBestSet(const njh::
 				std::unordered_map<bool, std::unordered_map<std::string, uint64_t>> currentMatchingCounts;
 				uint64_t currentTotalInput = 0;
 				uint64_t currentTotalUnmapped = 0;
-				std::vector<BamTools::BamAlignment> alns;
+				std::vector<BamAlignment> alns;
 				while (bamReader.readNextAlnBatch(alns, 10000)) {
 					for (const auto &bAln: alns) {
 						if (bAln.IsPrimaryAlignment() && !bAln.IsMapped()) {

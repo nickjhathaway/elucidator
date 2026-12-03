@@ -23,9 +23,9 @@ int bamExpRunner::getMateMapLocationForRegion(const njh::progutils::CmdArgs & in
 
   OutputStream out(outOpts);
 
-  BamTools::BamAlignment bamAlignment;
+  BamAlignment bamAlignment;
   checkBamFilesForIndexesAndAbilityToOpen({setUp.pars_.ioOptions_.firstName_});
-  BamTools::BamReader bReader;
+  BamReader bReader;
   bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
   checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
   bReader.LocateIndex();
@@ -33,7 +33,7 @@ int bamExpRunner::getMateMapLocationForRegion(const njh::progutils::CmdArgs & in
   out << "chrom\tstart\tend\tname\tlen\tstrand\treadName\treadRef\treadPosition\treadEndPosition\treadRegionName\treadAlignLen\treadStrand\tmateMapped\tproperPair\tmateRef\tmatePosition\tmatePossibleEndPosition\tmateRegionName\tmateRegionLen\tmateStrand" << std::endl;
   for(const auto & region : regions){
     setBamFileRegionThrow(bReader, region);
-    BamTools::BamAlignment bAln;
+    BamAlignment bAln;
     while (bReader.GetNextAlignment(bAln)) {
       if (bAln.IsMapped() && bAln.IsPaired()) {
         out << region.genBedRecordCore().toDelimStr()

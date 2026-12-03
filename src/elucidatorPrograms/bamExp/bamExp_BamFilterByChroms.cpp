@@ -77,15 +77,15 @@ int bamExpRunner::BamFilterByChromsToBam(const njh::progutils::CmdArgs & inputCo
 
 	auto chroms = getInputValues(chromFnp, ",");
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	auto refData = bReader.GetReferenceData();
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
-	BamTools::BamWriter bWriter;
-	BamTools::BamWriter bWriterFiltered;
-	BamTools::BamWriter bWriterUnmapped;
+	BamWriter bWriter;
+	BamWriter bWriterFiltered;
+	BamWriter bWriterUnmapped;
 
 	outOpts.throwIfOutExistsNoOverWrite(__PRETTY_FUNCTION__);
 
@@ -95,13 +95,13 @@ int bamExpRunner::BamFilterByChromsToBam(const njh::progutils::CmdArgs & inputCo
 
 
 	if(!writeOnlyFilteredBam){
-		bWriter.Open(bamOut.string(), bReader.GetConstSamHeader(), refData);
+		bWriter.Open(bamOut.string(), bReader.GetHeader(), refData);
 	}
 	if (writeOutUnmappedSeparately) {
-		bWriterUnmapped.Open(bamUnmappedOut.string(), bReader.GetConstSamHeader(), refData);
+		bWriterUnmapped.Open(bamUnmappedOut.string(), bReader.GetHeader(), refData);
 	}
 	if(writeFilteredBam || writeOnlyFilteredBam){
-		bWriterFiltered.Open(bamFilterOut.string(), bReader.GetConstSamHeader(), refData);
+		bWriterFiltered.Open(bamFilterOut.string(), bReader.GetHeader(), refData);
 	}
 
 
@@ -151,7 +151,7 @@ int bamExpRunner::BamFilterByChromsToBam(const njh::progutils::CmdArgs & inputCo
 	uint64_t keptOrphans_ = 0;
 	uint64_t unmappedOrphans_ = 0;
 
-	auto doesAlnPassSoftClipFilt = [&allowableSoftClipInAln,&refData](const BamTools::BamAlignment & bamAln){
+	auto doesAlnPassSoftClipFilt = [&allowableSoftClipInAln,&refData](const BamAlignment & bamAln){
 		uint32_t softClipSum = 0;
 		if(!bamAln.CigarData.empty() && 'S' == bamAln.CigarData.front().Type && 0 != bamAln.Position){
 			softClipSum += bamAln.CigarData.front().Length;
@@ -440,11 +440,11 @@ int bamExpRunner::BamGetImproperPairsOnChroms(const njh::progutils::CmdArgs & in
 
 	auto chroms = getInputValues(chromFnp, ",");
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	auto singlesOpts = SeqIOOptions::genFastqOutGz(outOpts.outFilename_.string() + "_singles");
 	auto pairedOpts = SeqIOOptions::genPairedOutGz(outOpts.outFilename_.string() + "_pairs");
@@ -545,11 +545,11 @@ int bamExpRunner::BamFilterByChroms(const njh::progutils::CmdArgs & inputCommand
 
 	auto filter_chroms = getInputValues(chromFnp, ",");
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	auto singlesOpts = SeqIOOptions::genFastqOutGz(outOpts.outFilename_.string() + "_kept");
 	auto pairedOpts = SeqIOOptions::genPairedOutGz(outOpts.outFilename_.string() + "_kept");
@@ -644,7 +644,7 @@ int bamExpRunner::BamFilterByChroms(const njh::progutils::CmdArgs & inputCommand
 	uint64_t keptOrphans_ = 0;
 	uint64_t unmappedOrphans_ = 0;
 
-	auto doesAlnPassSoftClipFilt = [&allowableSoftClipInAln,&refData](const BamTools::BamAlignment & bamAln){
+	auto doesAlnPassSoftClipFilt = [&allowableSoftClipInAln,&refData](const BamAlignment & bamAln){
 		uint32_t softClipSum = 0;
 		if(!bamAln.CigarData.empty() && 'S' == bamAln.CigarData.front().Type && 0 != bamAln.Position){
 			softClipSum += bamAln.CigarData.front().Length;

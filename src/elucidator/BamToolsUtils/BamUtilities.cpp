@@ -57,11 +57,11 @@ void RunCoverageFinderMulti(const RunCoverageFinderMultiPars & pars){
 
 	class GenomeRegionSlider {
 	public:
-		GenomeRegionSlider(const BamTools::RefVector & refData, uint32_t windowSize,
+		GenomeRegionSlider(const RefVector & refData, uint32_t windowSize,
 				uint32_t step) :
 				refLengths_(refData), windowSize_(windowSize), step_(step) {
 		}
-		BamTools::RefVector refLengths_;
+		RefVector refLengths_;
 		uint32_t windowSize_;
 		uint32_t step_;
 	private:
@@ -132,13 +132,13 @@ void RunCoverageFinderMulti(const RunCoverageFinderMultiPars & pars){
 		std::string bamFname_;
 	};
 
-	BamTools::BamReader bReaderForRefData;
+	BamReader bReaderForRefData;
 	bReaderForRefData.Open(bamFnps.front().string());
 	/**@todo should do a check that all bam fnps have the same ref data*/
 	GenomeRegionSlider slider(bReaderForRefData.GetReferenceData(), pars.window, pars.step);
 
 	auto refDataRaw = bReaderForRefData.GetReferenceData();
-	BamTools::RefVector refData;
+	RefVector refData;
 	for(const auto & refDatum : refDataRaw){
 		if(!njh::in(refDatum.RefName, pars.chromsToSkip)){
 			refData.emplace_back(refDatum);
@@ -152,11 +152,11 @@ void RunCoverageFinderMulti(const RunCoverageFinderMultiPars & pars){
 				std::vector<BamFnpRegionPair> coverages;
 				for(const auto & bamFnp : bamFnps){
 					BamFnpRegionPair coverage(bamFnp, region);
-					BamTools::BamReader bReader;
+					BamReader bReader;
 					bReader.Open(bamFnp.string());
 					bReader.LocateIndex();
 					setBamFileRegionThrow(bReader, region);
-					BamTools::BamAlignment bAln;
+					BamAlignment bAln;
 					while(bReader.GetNextAlignmentCore(bAln) && bAln.IsPrimaryAlignment()){
 						if(pars.byBases){
 							if(bAln.IsMapped()){
@@ -224,11 +224,11 @@ void RunCoverageFinderSingle(const RunCoverageFinderSinglePars & pars){
 
 	class GenomeRegionSlider {
 	public:
-		GenomeRegionSlider(const BamTools::RefVector & refData, uint32_t windowSize,
+		GenomeRegionSlider(const RefVector & refData, uint32_t windowSize,
 				uint32_t step) :
 				refLengths_(refData), windowSize_(windowSize), step_(step) {
 		}
-		BamTools::RefVector refLengths_;
+		RefVector refLengths_;
 		uint32_t windowSize_;
 		uint32_t step_;
 	private:
@@ -303,10 +303,10 @@ void RunCoverageFinderSingle(const RunCoverageFinderSinglePars & pars){
 	auto bamFnp = pars.bamFnp;
 	njhseq::concurrent::BamReaderPool bPool(pars.bamFnp, pars.numThreads);
 	bPool.openBamFile();
-	BamTools::RefVector refData;
+	RefVector refData;
 	{
 		auto bReader = bPool.popReader();
-		BamTools::RefVector refDataRaw = bReader->GetReferenceData();
+		RefVector refDataRaw = bReader->GetReferenceData();
 		;
 		for(const auto & refDatum : refDataRaw){
 			if(!njh::in(refDatum.RefName, pars.chromsToSkip)){
@@ -327,7 +327,7 @@ void RunCoverageFinderSingle(const RunCoverageFinderSinglePars & pars){
 			for(const auto & region : regions){
 				BamFnpRegionPair coverage(bamFnp, region);
 				setBamFileRegionThrow(*bReader, region);
-				BamTools::BamAlignment bAln;
+				BamAlignment bAln;
 				while(bReader->GetNextAlignmentCore(bAln) && bAln.IsPrimaryAlignment()){
 					if(pars.byBases){
 						if(bAln.IsMapped()){
@@ -372,7 +372,7 @@ std::vector<std::shared_ptr<Bed6RecordCore>> RunRegionRefinement(const RegionRef
 	njh::concurrent::LockableQueue<std::shared_ptr<Bed6RecordCore>> bedQueue(beds);
 	std::function<void()> refineRegions =[&bamPool,&bedQueue,&pars](){
 		std::shared_ptr<Bed6RecordCore> region;
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		while(bedQueue.getVal(region)){
 			auto bamReader = bamPool.popReader();
 			setBamFileRegionThrow(*bamReader, *region);
@@ -544,7 +544,7 @@ std::vector<std::unordered_map<std::string, uint64_t>> BamCountSpecficRegions(
 		GRegWithIndex currentRegion;
 		auto currentBReader = bamPool.popReader();
 		auto refData = currentBReader->GetReferenceData();
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 
 		uint64_t maxlen = 0;
 		PairedReadProcessor pProcess(pars.pairPars);

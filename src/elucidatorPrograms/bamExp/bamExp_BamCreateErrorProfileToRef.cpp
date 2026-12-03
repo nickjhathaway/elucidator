@@ -39,7 +39,7 @@ int bamExpRunner::BamCreateErrorProfileToRef(
 
 	setUp.finishSetUp(std::cout);
 	setUp.startARunLog(setUp.pars_.directoryName_);
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
 	loadBamIndexThrow(bReader);
@@ -66,7 +66,7 @@ int bamExpRunner::BamCreateErrorProfileToRef(
 			GenomicRegion region;
 			TwoBit::TwoBitFile tReader(twoBitFnp);
 			auto bReader = bamPools.popReader();
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			RoughIlluminaProfiler currentProfiler;
 
 			while(regionsQueue.getVal(region)){
@@ -92,7 +92,7 @@ int bamExpRunner::BamCreateErrorProfileToRef(
 		njh::concurrent::runVoidFunctionThreaded(increaseCount, numThreads);
 	}else{
 		aligner alignerObj(700, gapScoringParameters(5,1,0,0,0,0));
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		while (bReader.GetNextAlignment(bAln)) {
 			if(bAln.IsMapped() && bAln.IsPrimaryAlignment()){
 				if(bAln.GetEndPosition() - bAln.Position > lengthLimit){

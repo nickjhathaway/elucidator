@@ -342,12 +342,12 @@ int genExpRunner::translateSeqsAgainstBestGenome(const njh::progutils::CmdArgs &
 			GenomeBam genomeBam;
 			while (bamQueue.getVal(genomeBam)) {
 				TwoBit::TwoBitFile twobitReader(gMapper.genomes_.at(genomeBam.genome_)->fnpTwoBit_);
-				BamTools::BamReader bReader;
+				BamReader bReader;
 				bReader.Open(genomeBam.bamFnp_.string());
 				checkBamOpenThrow(bReader, genomeBam.bamFnp_.string());
 				const auto refData = bReader.GetReferenceData();
 				std::unordered_map<uint32_t, GenomeHit> genomeHits;
-				BamTools::BamAlignment bAln;
+				BamAlignment bAln;
 				while (bReader.GetNextAlignment(bAln)) {
 					if (bAln.IsMapped()) {
 						AlignmentResults results(bAln, refData);

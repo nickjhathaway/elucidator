@@ -28,8 +28,8 @@ int bamExpRunner::BamGetPairedReadInfoForRegions(const njh::progutils::CmdArgs &
 	setUp.finishSetUp(std::cout);
 
 
-	BamTools::BamAlignment bAln;
-	BamTools::BamReader bReader;
+	BamAlignment bAln;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
@@ -102,7 +102,7 @@ int bamExpRunner::BamGetPairedReadInfoForRegions(const njh::progutils::CmdArgs &
 		auto names = alnCache.getNames();
 
 		//find orphans' mates if possible;
-		BamTools::BamReader bReaderMateFinder;
+		BamReader bReaderMateFinder;
 		bReaderMateFinder.Open(setUp.pars_.ioOptions_.firstName_.string());
 		checkBamOpenThrow(bReaderMateFinder, setUp.pars_.ioOptions_.firstName_.string());
 		loadBamIndexThrow(bReaderMateFinder);

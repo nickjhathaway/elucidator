@@ -86,10 +86,10 @@ public:
 		bool addRegions(const std::string & genome,
 				const bfs::path & bamFnp) {
 			bool addedRegion = false;
-			BamTools::BamReader bReader;
+			BamReader bReader;
 			bReader.Open(bamFnp.string());
 			checkBamOpenThrow(bReader, bamFnp);
-			BamTools::BamAlignment bAln;
+			BamAlignment bAln;
 			auto refData = bReader.GetReferenceData();
 			while (bReader.GetNextAlignmentCore(bAln)) {
 				if (bAln.IsMapped()) {

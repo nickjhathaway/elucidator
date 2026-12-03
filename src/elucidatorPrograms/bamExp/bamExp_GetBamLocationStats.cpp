@@ -48,7 +48,7 @@ int bamExpRunner::GetBamLocationStats(const njh::progutils::CmdArgs & inputComma
 	setUp.finishSetUp(std::cout);
 
 	checkBamFilesForIndexesAndAbilityToOpen({setUp.pars_.ioOptions_.firstName_});
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_);
 	bReader.LocateIndex();
@@ -63,7 +63,7 @@ int bamExpRunner::GetBamLocationStats(const njh::progutils::CmdArgs & inputComma
 
 	GenomicRegion region(record);
 	setBamFileRegionThrow(bReader, region);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	uint32_t mapCount = 0;
 	uint32_t seqsWithSoftClipping = 0;
 	SeqOutput writer(setUp.pars_.ioOptions_);

@@ -48,11 +48,11 @@ int bamExpRunner::BamGetImproperPairCounts(const njh::progutils::CmdArgs & input
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	if("" != bedFile){
 		auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
@@ -103,11 +103,11 @@ int bamExpRunner::bamToFastqAlns(const njh::progutils::CmdArgs & inputCommands){
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	if("" != bedFile){
 		auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
@@ -146,11 +146,11 @@ int bamExpRunner::countUnMappedMateStatus(const njh::progutils::CmdArgs & inputC
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	if("" != bedFile){
 		auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
@@ -226,11 +226,11 @@ int bamExpRunner::BamFindDifferenceInUnmappedFileIndexPosition(const njh::progut
 	};
 	std::unordered_map<std::string, MatePositions> matePositionsInfo;
 	{//first pass
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 		checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 		loadBamIndexThrow(bReader);
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		int64_t count = 0;
 		while(bReader.GetNextAlignment(bAln)){
 			if(!bAln.IsPrimaryAlignment()){
@@ -320,12 +320,12 @@ int bamExpRunner::BamGetFileIndexPositionOfName(const njh::progutils::CmdArgs & 
 	setUp.processWritingOptions(outOpts);
 	setUp.finishSetUp(std::cout);
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	//loadBamIndexThrow(bReader);
 	auto refData = bReader.GetReferenceData();
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	uint32_t count = 0;
 
 	OutputStream out(outOpts);
@@ -374,11 +374,11 @@ int bamExpRunner::getMateMapStatus(const njh::progutils::CmdArgs & inputCommands
 
 	std::ofstream outFile;
 	outOpts.openFile(outFile);
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 	auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
 
 	setBamFileRegionThrow(bReader, regions.front());
@@ -442,11 +442,11 @@ int bamExpRunner::getInsertSizeChanges(const njh::progutils::CmdArgs & inputComm
 	outOpts.openFile(outFile);
 
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
 
@@ -498,11 +498,11 @@ int bamExpRunner::getMapQualityCounts(const njh::progutils::CmdArgs & inputComma
 	outOpts.openFile(outFile);
 
 
-	BamTools::BamReader bReader;
+	BamReader bReader;
 	bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
 	checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
 	loadBamIndexThrow(bReader);
-	BamTools::BamAlignment bAln;
+	BamAlignment bAln;
 
 	auto regions = bedPtrsToGenomicRegs(getBeds(bedFile));
 

@@ -241,12 +241,12 @@ int bamExpRunner::connectFaceAwayMatesRegions(
     "false::false::true::true"};
 
   {
-    BamTools::BamReader bReader;
+    BamReader bReader;
     bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
     checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
     loadBamIndexThrow(bReader);
     auto refData = bReader.GetReferenceData();
-    BamTools::BamAlignment bAln;
+    BamAlignment bAln;
     // std::map<std::string, uint32_t> counts;
     for (const auto& reg: mergedRegions) {
       setBamFileRegionThrow(bReader, reg);
@@ -348,12 +348,12 @@ int bamExpRunner::connectFaceAwayMatesRegions(
     // }
     // std::cout << std::endl;
     {
-      BamTools::BamReader bReader;
+      BamReader bReader;
       bReader.Open(setUp.pars_.ioOptions_.firstName_.string());
       checkBamOpenThrow(bReader, setUp.pars_.ioOptions_.firstName_.string());
       loadBamIndexThrow(bReader);
       auto refData = bReader.GetReferenceData();
-      BamTools::BamAlignment bAln;
+      BamAlignment bAln;
       // for (const auto& reg: mergedRegions) {
       for (const auto& reg: merged_combinedMergedRegions) {
         setBamFileRegionThrow(bReader, reg);

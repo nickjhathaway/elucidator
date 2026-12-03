@@ -12,6 +12,8 @@
 
 #include <regex>
 
+#include <njhseq/objects/BioDataObject/reading.hpp>
+#include <njhseq/objects/BioDataObject/BioRecordsUtils/BedUtility.hpp>
 #include <njhseq/objects/dataContainers/tables/TableReader.hpp>
 #include <njhseq/objects/kmer/TwoBitKmerEncoder.hpp>
 #include <njhseq/IO/OutputStream.hpp>
@@ -30,32 +32,6 @@ namespace {
 	throw std::runtime_error{ss.str()};
 }
 
-/**@brief decode GFF3 percent escapes (%2C etc.) */
-std::string percentDecode(const std::string & str) {
-	std::string ret;
-	ret.reserve(str.size());
-	for (size_t pos = 0; pos < str.size(); ++pos) {
-		if ('%' == str[pos] && pos + 2 < str.size() && std::isxdigit(str[pos + 1]) && std::isxdigit(str[pos + 2])) {
-			ret.push_back(static_cast<char>(std::stoi(str.substr(pos + 1, 2), nullptr, 16)));
-			pos += 2;
-		} else {
-			ret.push_back(str[pos]);
-		}
-	}
-	return ret;
-}
-
-std::unordered_map<std::string, std::string> gffAttributes(const std::string & col) {
-	std::unordered_map<std::string, std::string> ret;
-	for (const auto & kv : tokenizeString(col, ";")) {
-		const auto eq = kv.find('=');
-		if (std::string::npos != eq) {
-			ret[kv.substr(0, eq)] = kv.substr(eq + 1);
-		}
-	}
-	return ret;
-}
-
 /**@brief drop a trailing transcript/version suffix such as .1 */
 std::string stripVersion(const std::string & id) {
 	static const std::regex versionPat{R"(\.\d+$)"};
@@ -63,9 +39,7 @@ std::string stripVersion(const std::string & id) {
 }
 
 struct GffGene {
-	std::string chrom;
-	uint64_t start{0}; /**< 1-based, inclusive */
-	uint64_t end{0};
+	Bed3RecordCore region;
 	std::string description;
 };
 
@@ -80,43 +54,24 @@ struct AssemblyGenes {
 AssemblyGenes readGffGenes(const bfs::path & gff) {
 	static const std::set<std::string> geneTypes{"gene", "protein_coding_gene", "pseudogene", "ncRNA_gene"};
 	AssemblyGenes ret;
-	std::ifstream in(gff.string());
-	if (!in) {
-		throwError(__PRETTY_FUNCTION__, "couldn't open " + gff.string());
-	}
-	std::string line;
-	while (njh::files::crossPlatGetline(in, line)) {
-		if (line.empty() || '#' == line.front()) {
-			continue;
-		}
-		const auto cols = tokenizeString(line, "\t");
-		if (cols.size() < 9) {
-			continue;
-		}
-		const auto attrs = gffAttributes(cols[8]);
-		if (njh::in(cols[2], geneTypes)) {
-			const auto idPos = attrs.find("ID");
-			const auto gid = attrs.end() == idPos ? std::string() : idPos->second.substr(0, idPos->second.find(':'));
-			const auto descPos = attrs.find("description");
-			ret.genes[gid] = GffGene{cols[0], njh::StrToNumConverter::stoToNum<uint64_t>(cols[3]),
-					njh::StrToNumConverter::stoToNum<uint64_t>(cols[4]),
-					attrs.end() == descPos ? std::string() : percentDecode(descPos->second)};
-		} else if ("polypeptide" == cols[2] && njh::in(std::string("Derives_from"), attrs)) {
-			const auto gid = stripVersion(attrs.at("Derives_from"));
-			const auto prodPos = attrs.find("product");
+	for (const auto & record : getGFFs(gff)) {
+		if (njh::in(record->type_, geneTypes)) {
+			const auto id = record->getIDAttr();
+			ret.genes[id.substr(0, id.find(':'))] = GffGene{
+					Bed3RecordCore(record->seqid_, static_cast<uint32_t>(record->start_ - 1), static_cast<uint32_t>(record->end_)),
+					record->getAttr("description")};
+		} else if ("polypeptide" == record->type_ && record->hasAttr("Derives_from")) {
+			const auto gid = stripVersion(record->getAttr("Derives_from"));
 			if (njh::in(gid, ret.genes)) {
-				ret.genes[gid].description += " " + (attrs.end() == prodPos ? std::string() : percentDecode(prodPos->second));
+				ret.genes[gid].description += " " + record->getAttr("product");
 			}
 			if (!njh::in(gid, ret.orthologs)) {
 				ret.orthologOrder.emplace_back(gid);
 				ret.orthologs[gid] = VecStr{};
 			}
-			const auto orthPos = attrs.find("orthologous_to");
-			if (attrs.end() != orthPos) {
-				for (const auto & orth : tokenizeString(orthPos->second, ",")) {
-					if (!orth.empty()) {
-						ret.orthologs[gid].emplace_back(stripVersion(orth));
-					}
+			for (const auto & orth : tokenizeString(record->getAttr("orthologous_to"), ",")) {
+				if (!orth.empty()) {
+					ret.orthologs[gid].emplace_back(stripVersion(orth));
 				}
 			}
 		}
@@ -127,8 +82,20 @@ AssemblyGenes readGffGenes(const bfs::path & gff) {
 std::vector<seqInfo> readFasta(const bfs::path & fasta) {
 	auto opts = njh::endsWith(fasta.string(), ".gz") ? SeqIOOptions::genFastaInGz(fasta) : SeqIOOptions::genFastaIn(fasta);
 	opts.includeWhiteSpaceInName_ = false;
-	SeqInput reader(opts);
-	return reader.readAllReads<seqInfo>();
+	return SeqInput::getSeqVec<seqInfo>(opts);
+}
+
+/**@brief a two column table with header as key -> number */
+std::unordered_map<std::string, double> readNumberColumn(const bfs::path & fnp, const std::string & keyCol,
+		const std::string & valCol) {
+	std::unordered_map<std::string, double> ret;
+	TableReader reader(TableIOOpts::genTabFileIn(fnp, true));
+	reader.header_.checkForColumnsThrow(VecStr{keyCol, valCol}, __PRETTY_FUNCTION__);
+	VecStr row;
+	while (reader.getNextRow(row)) {
+		ret[row[reader.header_.getColPos(keyCol)]] = njh::StrToNumConverter::stoToNum<double>(row[reader.header_.getColPos(valCol)]);
+	}
+	return ret;
 }
 
 /**@brief a species database's sets, from its manifest.json or, without one, its file names */
@@ -196,10 +163,16 @@ SpeciesDbSets readSpeciesDbSets(const bfs::path & db) {
 
 /**@brief uniqueKmers.tsv.gz (set, k-mer; both orientations, for the screen's --kmerTable) and
  * breadthKmers_core.tsv.gz (set, k-mer; each set's core k-mers in one orientation, for --breadthKmerTable) */
+OutOptions speciesTableOpts(const bfs::path & dout, const std::string & name, bool overWrite) {
+	OutOptions ret(njh::files::make_path(dout, name));
+	ret.overWriteFile_ = overWrite;
+	return ret;
+}
+
 void writeSpeciesTables(const SpeciesDbSets & dbSets, const bfs::path & dout, bool textTable, bool breadthTable,
-		Json::Value & manifest) {
+		bool overWrite, Json::Value & manifest) {
 	if (textTable) {
-		OutputStream tableOut(njh::files::make_path(dout, "uniqueKmers.tsv.gz"));
+		OutputStream tableOut(speciesTableOpts(dout, "uniqueKmers.tsv.gz", overWrite));
 		for (const auto & set : dbSets.sets) {
 			SortedKmerFile::Header header;
 			const auto codes = SortedKmerFile::read(set.kmers, header);
@@ -215,7 +188,7 @@ void writeSpeciesTables(const SpeciesDbSets & dbSets, const bfs::path & dout, bo
 		manifest["textTable"] = "uniqueKmers.tsv.gz";
 	}
 	if (breadthTable) {
-		OutputStream breadthOut(njh::files::make_path(dout, "breadthKmers_core.tsv.gz"));
+		OutputStream breadthOut(speciesTableOpts(dout, "breadthKmers_core.tsv.gz", overWrite));
 		for (const auto & set : dbSets.sets) {
 			if (set.core.empty()) {
 				continue;
@@ -450,7 +423,7 @@ ScreenTab readScreenTab(const bfs::path & fnp) {
 
 int kmerSetExpRunner::speciesKeepRegions(const njh::progutils::CmdArgs & inputCommands) {
 	bfs::path assembliesFnp;
-	uint64_t pad = 1000;
+	uint32_t pad = 1000;
 	uint32_t minLength = 31;
 	std::string placedPattern = R"(^[A-Za-z0-9]+_(0[1-9]|1[0-4])(_v[0-9]+)?$)";
 	std::string familyPattern = R"(PIR protein|\bvir\b|Vir protein|Cir/Yir/Bir|STP1|PfEMP1|erythrocyte membrane protein 1|\brifin|\bstevor|Pfmc-2TM|SURFIN|SICAvar|\bKIR\b|fam-l|fam-m|tryptophan-rich|PHIST)";
@@ -530,18 +503,11 @@ int kmerSetExpRunner::speciesKeepRegions(const njh::progutils::CmdArgs & inputCo
 				placed[seq.name_] = &seq;
 			}
 		}
-		struct GeneSpan {
-			uint64_t start;
-			uint64_t end;
-			bool family;
-			bool operator<(const GeneSpan & other) const {
-				return std::tie(start, end, family) < std::tie(other.start, other.end, other.family);
-			}
-		};
-		std::unordered_map<std::string, std::vector<GeneSpan>> byChrom;
+		//each placed chromosome's genes, and whether each is in a family
+		std::unordered_map<std::string, std::vector<std::pair<const Bed3RecordCore *, bool>>> byChrom;
 		for (const auto & gene : asmGenes.genes) {
-			if (njh::in(gene.second.chrom, placed)) {
-				byChrom[gene.second.chrom].emplace_back(GeneSpan{gene.second.start, gene.second.end, njh::in(gene.first, familyIds)});
+			if (njh::in(gene.second.region.chrom_, placed)) {
+				byChrom[gene.second.region.chrom_].emplace_back(&gene.second.region, njh::in(gene.first, familyIds));
 			}
 		}
 		if (!njh::in(asmRow.species, speciesFastas)) {
@@ -555,56 +521,50 @@ int kmerSetExpRunner::speciesKeepRegions(const njh::progutils::CmdArgs & inputCo
 		uint64_t endsMasked = 0;
 		uint64_t keptBp = 0;
 		for (const auto & chrom : placed) {
-			const uint64_t len = chrom.second->seq_.size();
+			const auto len = static_cast<uint32_t>(chrom.second->seq_.size());
 			placedBp += len;
-			auto & spans = byChrom[chrom.first];
-			std::sort(spans.begin(), spans.end());
-			//0-based half-open masks: the ends up to the first and after the last non-family gene, and padded family genes
-			std::vector<std::pair<uint64_t, uint64_t>> masks;
-			uint64_t left = len;
-			uint64_t right = len;
-			bool sawNonFamily = false;
-			for (const auto & span : spans) {
-				if (!span.family) {
-					if (!sawNonFamily) {
-						left = span.start - 1;
-						sawNonFamily = true;
-					}
-					right = span.end;
-				}
-			}
-			masks.emplace_back(0, left);
-			masks.emplace_back(right, len);
-			endsMasked += left + (len - right);
-			for (const auto & span : spans) {
-				if (span.family) {
+			//masks: the ends up to the first and after the last non-family gene (by start), and the padded family genes
+			std::vector<Bed3RecordCore> masks;
+			uint32_t left = len;
+			const Bed3RecordCore * lastNonFamily = nullptr;
+			for (const auto & gene : byChrom[chrom.first]) {
+				const auto & region = *gene.first;
+				if (gene.second) {
 					++familyGenes;
-					masks.emplace_back(span.start - 1 > pad ? span.start - 1 - pad : 0, std::min(len, span.end + pad));
-				}
-			}
-			std::sort(masks.begin(), masks.end());
-			std::vector<std::pair<uint64_t, uint64_t>> merged;
-			for (const auto & mask : masks) {
-				if (!merged.empty() && mask.first <= merged.back().second) {
-					merged.back().second = std::max(merged.back().second, mask.second);
+					masks.emplace_back(region);
+					BedUtility::extendLeftRight(masks.back(), pad, pad, len);
 				} else {
-					merged.emplace_back(mask);
+					left = std::min(left, region.chromStart_);
+					if (nullptr == lastNonFamily ||
+							std::tie(region.chromStart_, region.chromEnd_) > std::tie(lastNonFamily->chromStart_, lastNonFamily->chromEnd_)) {
+						lastNonFamily = &region;
+					}
 				}
 			}
-			uint64_t pos = 0;
-			auto keep = [&](uint64_t start, uint64_t end) {
+			const uint32_t right = nullptr == lastNonFamily ? len : lastNonFamily->chromEnd_;
+			if (left > 0) {
+				masks.emplace_back(chrom.first, 0, left);
+			}
+			if (right < len) {
+				masks.emplace_back(chrom.first, right, len);
+			}
+			endsMasked += left + (len - right);
+			size_t pos = 0;
+			auto keep = [&](size_t start, size_t end) {
 				keptBp += end - start;
 				if (end - start >= minLength) {
-					const auto region = chrom.first + ":" + estd::to_string(start + 1) + "-" + estd::to_string(end);
+					const auto region = njh::pasteAsStr(chrom.first, ":", start + 1, "-", end);
 					regionsOut << region << "\n";
 					fastaOut << ">" << region << "\n" << chrom.second->seq_.substr(start, end - start) << "\n";
 				}
 			};
-			for (const auto & mask : merged) {
-				if (mask.first > pos) {
-					keep(pos, mask.first);
+			if (!masks.empty()) {
+				for (const auto & mask : BedUtility::mergeAndSort(masks)) {
+					if (mask.start_ > pos) {
+						keep(pos, mask.start_);
+					}
+					pos = std::max(pos, mask.end_);
 				}
-				pos = std::max(pos, mask.second);
 			}
 			if (pos < len) {
 				keep(pos, len);
@@ -715,7 +675,7 @@ int kmerSetExpRunner::subsetSpeciesKmerDb(const njh::progutils::CmdArgs & inputC
 		outSets.sets.emplace_back(outSet);
 		setsJson.append(setInfo);
 	}
-	writeSpeciesTables(outSets, dout, !noTextTable, !noBreadthTable, manifest);
+	writeSpeciesTables(outSets, dout, !noTextTable, !noBreadthTable, false, manifest);
 	OutputStream manifestOut(njh::files::make_path(dout, "manifest.json"));
 	manifestOut << manifest << std::endl;
 	return 0;
@@ -739,13 +699,14 @@ int kmerSetExpRunner::writeSpeciesKmerTables(const njh::progutils::CmdArgs & inp
 	setUp.setOption(overWrite, "--overWrite", "Overwrite existing tables");
 	setUp.finishSetUp(std::cout);
 
+	//check both before writing either
 	for (const auto & table : {std::make_pair(!noTextTable, "uniqueKmers.tsv.gz"), std::make_pair(!noBreadthTable, "breadthKmers_core.tsv.gz")}) {
-		if (table.first && !overWrite && bfs::exists(njh::files::make_path(db, table.second))) {
-			throwError(__PRETTY_FUNCTION__, njh::files::make_path(db, table.second).string() + " already exists, use --overWrite");
+		if (table.first) {
+			speciesTableOpts(db, table.second, overWrite).throwIfOutExistsNoOverWrite(__PRETTY_FUNCTION__);
 		}
 	}
 	Json::Value tables;
-	writeSpeciesTables(readSpeciesDbSets(db), db, !noTextTable, !noBreadthTable, tables);
+	writeSpeciesTables(readSpeciesDbSets(db), db, !noTextTable, !noBreadthTable, overWrite, tables);
 	const auto manifestFnp = njh::files::make_path(db, "manifest.json");
 	if (bfs::exists(manifestFnp)) {
 		auto manifest = njh::json::parseFile(manifestFnp.string());
@@ -845,13 +806,7 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 	const auto matrix = readAssignmentMatrix(matrixFnp);
 	std::vector<double> sizes;
 	if (!genomeSizesFnp.empty()) {
-		std::unordered_map<std::string, double> sizeBySpecies;
-		TableReader reader(TableIOOpts::genTabFileIn(genomeSizesFnp, true));
-		reader.header_.checkForColumnsThrow(VecStr{"species", "size"}, __PRETTY_FUNCTION__);
-		VecStr row;
-		while (reader.getNextRow(row)) {
-			sizeBySpecies[row[reader.header_.getColPos("species")]] = njh::StrToNumConverter::stoToNum<double>(row[reader.header_.getColPos("size")]);
-		}
+		auto sizeBySpecies = readNumberColumn(genomeSizesFnp, "species", "size");
 		for (const auto & sp : speciesList) {
 			if (!njh::in(sp, sizeBySpecies)) {
 				throwError(__PRETTY_FUNCTION__, "no genome size for " + sp + " in " + genomeSizesFnp.string());
@@ -859,15 +814,8 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 			sizes.emplace_back(sizeBySpecies[sp]);
 		}
 	}
-	std::unordered_map<std::string, double> readLengths;
-	if (!readLengthsFnp.empty()) {
-		TableReader reader(TableIOOpts::genTabFileIn(readLengthsFnp, true));
-		reader.header_.checkForColumnsThrow(VecStr{"sample", "readLength"}, __PRETTY_FUNCTION__);
-		VecStr row;
-		while (reader.getNextRow(row)) {
-			readLengths[row[reader.header_.getColPos("sample")]] = njh::StrToNumConverter::stoToNum<double>(row[reader.header_.getColPos("readLength")]);
-		}
-	}
+	auto readLengths = readLengthsFnp.empty() ? std::unordered_map<std::string, double>{}
+			: readNumberColumn(readLengthsFnp, "sample", "readLength");
 	//matrix rows for these species, as M[source][set]
 	auto matrixFor = [&](uint32_t len) {
 		std::vector<std::vector<double>> M;
@@ -930,7 +878,7 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 			copies[idx] = corrected[idx] / sizes[idx];
 		}
 		const auto frac = [](const std::vector<double> & vals, size_t idx) {
-			const double total = std::accumulate(vals.begin(), vals.end(), 0.0);
+			const double total = vectorSum(vals);
 			return total > 0 ? vals[idx] / total : 0;
 		};
 		size_t primary = 0;

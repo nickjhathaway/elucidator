@@ -173,17 +173,17 @@ int bamExpRunner::BamGetSpanningReadsForRegionLongReads(
 	std::map<std::string, uint32_t> spanningReadCounts;
 	std::map<std::string, uint32_t> totalReadCounts;
 
-	BamTools::RefVector globalRefData;
+	RefVector globalRefData;
 	{
 		auto currentBReader = bamPool.popReader();
 		globalRefData = currentBReader->GetReferenceData();
 	}
 
 	struct RenamedExtract{
-		RenamedExtract(const BamTools::BamAlignment & bAln, std::string newName): bAln_(bAln), newName_(std::move(newName)){
+		RenamedExtract(const BamAlignment & bAln, std::string newName): bAln_(bAln), newName_(std::move(newName)){
 
 		}
-		BamTools::BamAlignment bAln_;
+		BamAlignment bAln_;
 		std::string newName_;
 	};
 	std::vector<RenamedExtract> nameKey;
@@ -205,7 +205,7 @@ int bamExpRunner::BamGetSpanningReadsForRegionLongReads(
 		for(const auto & chrom : refData){
 			chromLens[chrom.RefName] = chrom.RefLength;
 		}
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		std::unordered_map<std::string, uint32_t> currentSpanningReadCounts;
 		std::unordered_map<std::string, uint32_t> currentTotalReadCounts;
 		std::vector<RenamedExtract> currentNameKey;
@@ -422,7 +422,7 @@ int bamExpRunner::BamGetSpanningReadsForRegion(
 		GenomicRegion currentRegion;
 		auto currentBReader = bamPool.popReader();
 		auto refData = currentBReader->GetReferenceData();
-		BamTools::BamAlignment bAln;
+		BamAlignment bAln;
 		std::unordered_map<std::string, uint32_t> currentSpanningReadCounts;
 		std::unordered_map<std::string, uint32_t> currentTotalReadCounts;
 

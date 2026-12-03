@@ -137,10 +137,10 @@ int genExpRunner::lastzExtractAndCompare(const njh::progutils::CmdArgs & inputCo
 
 
 		//extract locations and mapping stats
-		BamTools::BamAlignment bAln;
-		std::unordered_map<std::string, std::vector<BamTools::BamAlignment>> bamAligns;
+		BamAlignment bAln;
+		std::unordered_map<std::string, std::vector<BamAlignment>> bamAligns;
 		std::unordered_set<std::string> mappedReads;
-		BamTools::BamReader bReader;
+		BamReader bReader;
 		bReader.Open(seqOpts.out_.outFilename_.string());
 		checkBamOpenThrow(bReader, seqOpts.out_.outFilename_.string());
 		auto refData = bReader.GetReferenceData();

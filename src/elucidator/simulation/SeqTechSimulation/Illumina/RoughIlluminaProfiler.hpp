@@ -66,8 +66,8 @@ public:
 	void addOther(const RoughIlluminaProfiler & other);
 
 	void increaseCounts(
-			const BamTools::BamAlignment & bAln,
-			const BamTools::RefVector & refData,
+			const BamAlignment & bAln,
+			const RefVector & refData,
 			TwoBit::TwoBitFile & tReader) ;
 
 	void increaseCounts(const ReAlignedSeq & res);

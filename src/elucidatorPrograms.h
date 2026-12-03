@@ -21,7 +21,6 @@
 // along with elucidator.  If not, see <http://www.gnu.org/licenses/>.
 //
 #include "elucidatorPrograms/ampliconAnalysis.h"
-#include "elucidatorPrograms/bamCountingExp.hpp"
 #include "elucidatorPrograms/bamExp/bamExp.hpp"
 #include "elucidatorPrograms/bedExp/bedExp.hpp"
 #include "elucidatorPrograms/clusteringExp.hpp"
@@ -86,7 +85,7 @@ elucidatorRunner::elucidatorRunner() :
 					addRing<kmerExpRunner>(),        addRing<clusteringExpRunner>(),
 					addRing<kmerSetExpRunner>(),
 					addRing<fileFormatExpRunner>(),
-					addRing<bamExpRunner>(),         addRing<bamCountingExpRunner>(),
+					addRing<bamExpRunner>(),
 					addRing<programWrapperRunner>(),
 					addRing<seqUtilsTrimRunner>(),
 					addRing<seqUtilsModRunner>(),

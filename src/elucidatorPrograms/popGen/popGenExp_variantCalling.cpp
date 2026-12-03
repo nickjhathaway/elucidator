@@ -1945,7 +1945,7 @@ int popGenExpRunner::oldQuickHaplotypeInformationAndVariants(const njh::progutil
 //			{
 //				//std::cout << __PRETTY_FUNCTION__ << " " << __LINE__ << std::endl;
 //					//typing by protein changes
-//					BamTools::BamReader bReader;
+//					BamReader bReader;
 //					//std::cout << __PRETTY_FUNCTION__ << " " << __LINE__ << std::endl;
 //					bReader.Open(uniqueSeqInOpts.out_.outName().string());
 //					checkBamOpenThrow(bReader, uniqueSeqInOpts.out_.outName());
@@ -1996,7 +1996,7 @@ int popGenExpRunner::oldQuickHaplotypeInformationAndVariants(const njh::progutil
 //						auto curAligner = alnPool.popAligner();
 //						auto curBReader = bamPool.popReader();
 //						TwoBit::TwoBitFile tReader(twoBitFnp);
-//						BamTools::BamAlignment bAln;
+//						BamAlignment bAln;
 //						//std::cout << __PRETTY_FUNCTION__ << " " << __LINE__ << std::endl;
 //						std::unordered_map<std::string, std::unordered_map<std::string, GenomicAminoAcidPositionTyper::GeneAminoTyperInfo>> currentPopHapsTyped;
 //
@@ -2141,7 +2141,7 @@ int popGenExpRunner::oldQuickHaplotypeInformationAndVariants(const njh::progutil
 //							auto curAligner = alnPool.popAligner();
 //							auto curBReader = bamPool.popReader();
 //							TwoBit::TwoBitFile tReader(twoBitFnp);
-//							BamTools::BamAlignment bAln;
+//							BamAlignment bAln;
 //							//std::cout << __PRETTY_FUNCTION__ << " " << __LINE__ << std::endl;
 //							setBamFileRegionThrow(*curBReader, currentChrom);
 //							//std::cout << __PRETTY_FUNCTION__ << " " << __LINE__ << std::endl;
