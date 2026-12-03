@@ -25,7 +25,7 @@
 //
 #include "bamExp.hpp"
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include "elucidator/objects/BioDataObject.h"
 
 

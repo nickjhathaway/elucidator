@@ -26,7 +26,7 @@
 //
 
 #include "BamCountingUtils.hpp"
-#include <njhseq/BamToolsUtils/BamToolsUtils.hpp>
+#include <njhseq/BamUtils/BamUtils.hpp>
 #include <njhseq/seqToolsUtils/seqToolsUtils.hpp>
 
 
@@ -126,8 +126,7 @@ void increaseCountsForAln(const BamAlignment & bAln,
 	if(debug){
 		std::cout <<"[" << std::this_thread::get_id() << "]: Converting bam aln to seqInfo" << std::endl;
 	}
-	auto query = seqInfo(bAln.Name, bAln.QueryBases, bAln.Qualities,
-			SangerQualOffset);
+	auto query = bamAlnToSeqInfo(bAln, true);
 	if(debug){
 		std::cout <<"[" << std::this_thread::get_id() << "]: Starting on alnInfos" << std::endl;
 	}

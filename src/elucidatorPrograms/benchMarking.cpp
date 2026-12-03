@@ -26,7 +26,7 @@
 
 #include "benchMarking.hpp"
 #include "elucidator/objects/BioDataObject.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 
 
 

@@ -12,7 +12,7 @@
 #include <TwoBit/IO/TwoBitFile.hpp>
 #include <njhseq/objects/BioDataObject/BLASTHitTabular.hpp>
 #include <njhseq/objects/BioDataObject/BioDataFileIO.hpp>
-#include <njhseq/BamToolsUtils/ReAlignedSeq.hpp>
+#include <njhseq/BamUtils/ReAlignedSeq.hpp>
 #include <njhseq/GenomeUtils/GenomeExtraction/ParsingAlignmentInfo/GenomeExtractResult.hpp>
 #include <njhseq/objects/BioDataObject/reading.hpp>
 

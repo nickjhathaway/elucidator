@@ -2,7 +2,7 @@
 #include "seqUtilsRunner.hpp"
 #include "elucidator/simulation.h"
 #include "elucidator/objects/seqContainers.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 
 #include <njhseq/objects/seqObjects/Clusters.h>
 

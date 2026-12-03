@@ -12,7 +12,7 @@
 
 #include <njhseq/objects/seqObjects/seqKmers.h>
 #include <njhseq/system.h>
-#include <njhseq/BamToolsUtils.h>
+#include <njhseq/BamUtils.h>
 #include <PathWeaver/objects/bam/RegionInvestigatorInBam.hpp>
 
 namespace njhseq {

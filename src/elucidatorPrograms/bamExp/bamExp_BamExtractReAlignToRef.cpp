@@ -10,7 +10,7 @@
 #include "bamExp.hpp"
 #include <TwoBit.h>
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include <njhseq/objects/BioDataObject.h>
 #include "elucidator/BioRecordsUtils/BedUtility.hpp"
 

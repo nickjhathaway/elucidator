@@ -9,7 +9,7 @@
 
 #include "elucidatorPrograms/programWrappers/programWrappers.hpp"
 #include "elucidator/objects/BioDataObject.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 
 #include <SeekDeep/objects/TarAmpSetupUtils/PrimersAndMids.hpp>
 

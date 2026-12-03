@@ -11,7 +11,7 @@
 
 #include "miscRunner.hpp"
 #include "elucidator/simulation.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include "elucidator/objects/dataContainers/graphs/ContigsCompareGraph.hpp"
 #include "elucidator/BioRecordsUtils/BedUtility.hpp"
 

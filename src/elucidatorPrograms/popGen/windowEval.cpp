@@ -11,7 +11,7 @@
 
 #include "popGenExp.hpp"
 #include <njhseq/GenomeUtils/GenomeMapping/MultiGenomeMapper.hpp>
-#include <njhseq/BamToolsUtils.h>
+#include <njhseq/BamUtils.h>
 
 
 namespace njhseq {

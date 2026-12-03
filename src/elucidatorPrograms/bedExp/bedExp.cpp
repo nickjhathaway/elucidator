@@ -32,7 +32,7 @@
 #include <njhseq/objects/counters/DNABaseCounter.hpp>
 #include <njhseq/programUtils/seqSetUp.hpp>
 #include <njhseq/concurrency/pools.h>
-#include <njhseq/BamToolsUtils.h>
+#include <njhseq/BamUtils.h>
 
 
 #include <TwoBit.h>

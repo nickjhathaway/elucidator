@@ -27,7 +27,7 @@
 #include "programWrappers.hpp"
 #include <njhseq/HtsUtils.h>
 #include "elucidator/objects/BioDataObject.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 
 #include <njhseq/system.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 /*
- * BamToolsUtils.hpp
+ * BamUtils.hpp
  *
  *  Created on: May 28, 2015
  *      Author: nick
@@ -26,8 +26,8 @@
 //
 
 
-#include <njhseq/BamToolsUtils.h>
-#include "elucidator/BamToolsUtils/BamCountingUtils.hpp"
-#include "elucidator/BamToolsUtils/BamUtilities.hpp"
+#include <njhseq/BamUtils.h>
+#include "elucidator/BamUtils/BamCountingUtils.hpp"
+#include "elucidator/BamUtils/BamUtilities.hpp"
 
 

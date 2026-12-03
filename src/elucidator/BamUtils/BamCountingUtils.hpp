@@ -25,7 +25,7 @@
 // along with elucidator.  If not, see <http://www.gnu.org/licenses/>.
 //
 
-#include <njhseq/BamToolsUtils/BamCountExtractStats.hpp>
+#include <njhseq/BamUtils/BamCountExtractStats.hpp>
 #include <njhseq/concurrency/pools.h>
 
 #include "elucidator/common.h"

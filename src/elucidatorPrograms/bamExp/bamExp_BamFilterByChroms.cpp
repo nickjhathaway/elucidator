@@ -28,7 +28,7 @@
 #include "bamExp.hpp"
 #include <TwoBit.h>
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include <njhseq/objects/BioDataObject.h>
 
 
@@ -591,7 +591,7 @@ int bamExpRunner::BamFilterByChroms(const njh::progutils::CmdArgs & inputCommand
 	BamAlnsCache filterAlnCache;
 
 	auto refData = bReader.GetReferenceData();
-	std::vector<int32_t> filter_chroms_ref_ids;
+	std::vector<uint32_t> filter_chroms_ref_ids;
   VecStr found_bam_chrom_names;
 	//check to make sure chroms contains chromosome from the input bam file
   njh::sort(filter_chroms);
@@ -606,7 +606,7 @@ int bamExpRunner::BamFilterByChroms(const njh::progutils::CmdArgs & inputCommand
 	VecStr missing = name_decomp.only_in_first;
 
   njh::sort(filter_chroms_ref_ids);
-	std::function<bool(const int32_t)> onFilterChrom;
+	std::function<bool(const uint32_t)> onFilterChrom;
   //
 	{
 	  //check if filter is a range of values, that start at a specific location and the last value is one from the last value
@@ -621,9 +621,9 @@ int bamExpRunner::BamFilterByChroms(const njh::progutils::CmdArgs & inputCommand
 	    }
 	  }
 	  if (pass) {
-	    onFilterChrom = [&filter_chroms_ref_ids](const int32_t refId){return refId >= filter_chroms_ref_ids.front();};
+	    onFilterChrom = [&filter_chroms_ref_ids](const uint32_t refId){return refId >= filter_chroms_ref_ids.front();};
 	  } else {
-	    onFilterChrom = [&filter_chroms_ref_ids](const int32_t refId){return njh::in(refId, filter_chroms_ref_ids);};
+	    onFilterChrom = [&filter_chroms_ref_ids](const uint32_t refId){return njh::in(refId, filter_chroms_ref_ids);};
 	  }
 	}
 

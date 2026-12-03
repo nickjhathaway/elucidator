@@ -7,7 +7,7 @@
  *      Author: nicholashathaway
  */
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include <njhseq/GenomeUtils/GenomeExtraction/ParsingAlignmentInfo/AlignmentResults.hpp>
 
 

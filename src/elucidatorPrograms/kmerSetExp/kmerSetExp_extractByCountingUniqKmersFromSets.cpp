@@ -3,7 +3,7 @@
 //
 #include "kmerSetExp.hpp"
 #include <njhseq/IO/SeqIO/MultiSeqIO.hpp>
-#include <njhseq/BamToolsUtils/bamExtractUtils.hpp>
+#include <njhseq/BamUtils/bamExtractUtils.hpp>
 #include "elucidator/helpers/UniqueKmerSetHelper.hpp"
 
 namespace njhseq {

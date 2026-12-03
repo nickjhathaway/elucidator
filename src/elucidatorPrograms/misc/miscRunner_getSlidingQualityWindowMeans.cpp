@@ -25,7 +25,7 @@
 
 #include "miscRunner.hpp"
 #include "elucidator/simulation.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 
 namespace njhseq {
 

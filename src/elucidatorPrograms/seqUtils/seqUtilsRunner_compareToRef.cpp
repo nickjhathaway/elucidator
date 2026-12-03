@@ -27,7 +27,7 @@
 #include "seqUtilsRunner.hpp"
 #include "elucidator/simulation.h"
 #include "elucidator/objects/seqContainers.h"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include "elucidator/objects/seqObjects/seqKmers.h"
 #include <njhseq/objects/kmer/KmerUtils.hpp>
 

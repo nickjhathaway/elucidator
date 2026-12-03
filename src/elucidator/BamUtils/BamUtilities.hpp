@@ -25,7 +25,7 @@
 // along with elucidator.  If not, see <http://www.gnu.org/licenses/>.
 //
 
-#include <njhseq/BamToolsUtils.h>
+#include <njhseq/BamUtils.h>
 #include <SeekDeep/objects/IlluminaUtils/PairedReadProcessor.hpp>
 #include <njhseq/programUtils/seqSetUp.hpp>
 

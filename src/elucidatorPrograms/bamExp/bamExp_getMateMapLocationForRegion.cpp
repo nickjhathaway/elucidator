@@ -2,7 +2,7 @@
 // Created by Nicholas Hathaway on 4/7/23.
 //
 #include "bamExp.hpp"
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include "elucidator/objects/BioDataObject.h"
 
 namespace njhseq {

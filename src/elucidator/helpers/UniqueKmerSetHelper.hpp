@@ -7,7 +7,7 @@
 
 
 #include <njhcpp/common.h>
-#include <njhseq/BamToolsUtils/StrandBiasKmerCorrector.hpp>
+#include <njhseq/BamUtils/StrandBiasKmerCorrector.hpp>
 #include <njhseq/objects/kmer.h>
 #include <njhseq/objects/dataContainers/tables/TableReader.hpp>
 #include <njhseq/IO/SeqIO/MultiSeqIO.hpp>

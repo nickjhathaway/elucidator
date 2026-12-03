@@ -37,7 +37,7 @@
 #include <njhseq/objects/dataContainers/tables/TableReader.hpp>
 #include <njhseq/IO/SeqIO/MultiSeqOutCache.hpp>
 #include <njhseq/objects/BioDataObject/reading.hpp>
-#include <njhseq/BamToolsUtils/LockedBamReader.hpp>
+#include <njhseq/BamUtils/LockedBamReader.hpp>
 #include "elucidator/helpers/UniqueKmerSetHelper.hpp"
 
 namespace njhseq {

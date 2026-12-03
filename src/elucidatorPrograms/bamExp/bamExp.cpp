@@ -29,7 +29,7 @@
 #include "bamExp.hpp"
 #include <TwoBit.h>
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include <njhseq/GenomeUtils.h>
 #include <njhseq/objects/BioDataObject.h>
 #include <njhseq/programUtils/seqSetUp.hpp>

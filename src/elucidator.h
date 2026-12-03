@@ -20,7 +20,7 @@
 // You should have received a copy of the GNU General Public License
 // along with elucidator.  If not, see <http://www.gnu.org/licenses/>.
 //
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include "elucidator/BioRecordsUtils.h"
 #include "elucidator/common.h"
 #include "elucidator/concurrency.h"

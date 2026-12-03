@@ -28,7 +28,7 @@
 #include "bamExp.hpp"
 #include <TwoBit.h>
 
-#include "elucidator/BamToolsUtils.h"
+#include "elucidator/BamUtils.h"
 #include <njhseq/objects/BioDataObject.h>
 #include <njhseq/GenomeUtils/GenomeExtraction/ParsingAlignmentInfo/AlignmentResults.hpp>
 
@@ -336,15 +336,15 @@ int bamExpRunner::BamGetFileIndexPositionOfName(const njh::progutils::CmdArgs & 
 			bool isSupplementary = (bAln.AlignmentFlag & 0x0800) != 0;
 			out << count
 					<< "\t" << bAln.Name
-					<< "\t" << bAln.Position
-					<< "\t" << bAln.GetEndPosition()
+					<< "\t" << BamAlignment::asFileValue(bAln.Position)
+					<< "\t" << BamAlignment::asFileValue(bAln.GetEndPosition())
 					<< "\t" << bAln.QueryBases.size()
 					<< "\t" << bAln.GetEndPosition() - bAln.Position
 					<< "\t" << genCigarStr(bAln)
-					<< "\t" << bAln.RefID
-					<< "\t" << (bAln.RefID < 0 || bAln.RefID >= refData.size() ? "*" : refData[bAln.RefID].RefName)
-					<< "\t" << (bAln.MateRefID < 0 || bAln.MateRefID >= refData.size() ? "*" : refData[bAln.MateRefID].RefName)
-					<< "\t" << bAln.MatePosition
+					<< "\t" << BamAlignment::asFileValue(bAln.RefID)
+					<< "\t" << (bAln.RefID >= refData.size() ? "*" : refData[bAln.RefID].RefName)
+					<< "\t" << (bAln.MateRefID >= refData.size() ? "*" : refData[bAln.MateRefID].RefName)
+					<< "\t" << BamAlignment::asFileValue(bAln.MatePosition)
 					<< "\t" << njh::boolToStr(bAln.IsMateMapped())
 					<< "\t" << njh::boolToStr(bAln.IsMapped())
 					<< "\t" << njh::boolToStr(bAln.IsPaired())

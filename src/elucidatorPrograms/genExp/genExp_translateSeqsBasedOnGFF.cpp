@@ -21,7 +21,7 @@
 #include <njhseq/PopulationGenetics.h>
 #include <njhseq/objects/Gene/GenomicAminoAcidPositionTyper.hpp>
 #include <njhseq/GenomeUtils/GenomeExtraction/ParsingAlignmentInfo.h>
-#include <njhseq/BamToolsUtils.h>
+#include <njhseq/BamUtils.h>
 #include <njhseq/objects/Gene/TranslatorByAlignment.hpp>
 
 
