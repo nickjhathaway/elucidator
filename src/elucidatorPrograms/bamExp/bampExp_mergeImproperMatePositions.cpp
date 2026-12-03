@@ -45,7 +45,7 @@ int bamExpRunner::mergeImproperMatePositions(
 		std::vector<Bed6RecordCore> otherRegions;
 
 		while (bReader.GetNextAlignment(bAln)) {
-			if (bAln.IsMapped() && bAln.IsMateMapped() && !bAln.IsProperPair() && std::abs(bAln.InsertSize) >=minInsertSize) {
+			if (bAln.IsMapped() && bAln.IsMateMapped() && !bAln.IsProperPair() && static_cast<uint32_t>(std::abs(bAln.InsertSize)) >=minInsertSize) {
 				// std::cout << bAln.InsertSize << std::endl;
 				otherRegions.emplace_back(
 				                          refData[bAln.MateRefID].RefName,

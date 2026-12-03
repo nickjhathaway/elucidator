@@ -120,6 +120,7 @@ class bamExpRunner : public njh::progutils::ProgramRunner {
 
 	static int BamFilterByChroms(const njh::progutils::CmdArgs & inputCommands);
 	static int BamFilterByChromsToBam(const njh::progutils::CmdArgs & inputCommands);
+	static int BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputCommands);
 
 	static int BamGetImproperPairsOnChroms(const njh::progutils::CmdArgs & inputCommands);
 

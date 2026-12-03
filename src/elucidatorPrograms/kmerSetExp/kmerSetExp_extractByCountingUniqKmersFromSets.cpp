@@ -4,6 +4,7 @@
 #include "kmerSetExp.hpp"
 #include <njhseq/IO/SeqIO/MultiSeqIO.hpp>
 #include <njhseq/BamUtils/bamExtractUtils.hpp>
+#include <njhseq/BamUtils/BamAlnsCache.hpp>
 #include "elucidator/helpers/UniqueKmerSetHelper.hpp"
 
 namespace njhseq {
@@ -144,6 +145,244 @@ int kmerSetExpRunner::countingUniqKmersFromSetsPerRead(const njh::progutils::Cmd
 
 namespace {
 
+/**@brief Hands out a bam's primary records as pairs or singles, each as soon as it is complete
+ *
+ * Mates are paired by name through a BamAlnsCache, so any sort order works. A record whose mate never
+ * shows up (or was filtered out) is handed out as a single once the file, or the current region, is
+ * exhausted. getNext() locks, so several workers can pull from one stream; converting the records to
+ * reads happens outside the lock.
+ *
+ * With regions, each region is read in turn with its own cache, keeping only records with at least
+ * percInRegion of their bases in it and dropping pairs whose mates are on different chromosomes, as
+ * BamExtractor::writeExtractReadsFromBamRegion does (and, like it, a pair in two regions is handed out twice).
+ */
+class BamPairStream {
+public:
+	struct Record {
+		bool paired_{false};
+		PairedRead pseq_;
+		seqInfo single_;
+	};
+
+	BamPairStream(const bfs::path & bamFnp, std::vector<GenomicRegion> regions, double percInRegion,
+			const std::string & lowerCaseBases) :
+			regions_(std::move(regions)), percInRegion_(percInRegion), lowerCaseBases_(lowerCaseBases) {
+		bReader_.Open(bamFnp.string());
+		checkBamOpenThrow(bReader_, bamFnp, __PRETTY_FUNCTION__);
+		if (!regions_.empty()) {
+			loadBamIndexThrow(bReader_, __PRETTY_FUNCTION__);
+			setRegion(0);
+		}
+	}
+
+	bool getNext(Record & rec) {
+		std::shared_ptr<BamAlignment> first;
+		std::shared_ptr<BamAlignment> second;
+		if (!nextAlns(first, second)) {
+			return false;
+		}
+		rec.paired_ = nullptr != second;
+		if (rec.paired_) {
+			rec.pseq_ = PairedRead(bamAlnToSeqInfo(*first), bamAlnToSeqInfo(*second), false);
+			if (!regions_.empty()) {
+				//as writeExtractReadsFromBamRegion names them
+				rec.pseq_.seqBase_.name_.append("/1");
+				rec.pseq_.mateSeqBase_.name_.append("/2");
+			}
+			readVec::handelLowerCaseBases(rec.pseq_.seqBase_, lowerCaseBases_);
+			readVec::handelLowerCaseBases(rec.pseq_.mateSeqBase_, lowerCaseBases_);
+			//same frame as the fastq input read with revComplMate_
+			rec.pseq_.mateSeqBase_.reverseComplementRead(false, true);
+			rec.pseq_.mateRComplemented_ = true;
+		} else {
+			rec.single_ = bamAlnToSeqInfo(*first);
+			readVec::handelLowerCaseBases(rec.single_, lowerCaseBases_);
+		}
+		return true;
+	}
+
+private:
+	BamReader bReader_;
+	BamAlignment bAln_;
+	BamAlnsCache alnCache_;
+	std::vector<std::shared_ptr<BamAlignment>> orphans_;
+	std::vector<GenomicRegion> regions_;
+	uint32_t regionPos_{0};
+	double percInRegion_;
+	std::string lowerCaseBases_;
+	bool done_{false};
+	std::mutex mut_;
+
+	void setRegion(uint32_t pos) {
+		const auto & region = regions_[pos];
+		const uint32_t refId = bReader_.GetReferenceID(region.chrom_);
+		if (BamAlignment::NoRefID == refId) {
+			throw std::runtime_error { njh::pasteAsStr(__PRETTY_FUNCTION__, ", error, region: ", region.chrom_, " not found in bam file") };
+		}
+		if (!bReader_.SetRegion(refId, region.start_, refId, region.end_)) {
+			throw std::runtime_error { njh::pasteAsStr(__PRETTY_FUNCTION__, ", error, failed to set region: ",
+					region.chrom_, ":", region.start_, "-", region.end_, "\n", bReader_.GetErrorString()) };
+		}
+		regionPos_ = pos;
+	}
+
+	/**@brief first only for a single, first and second (R1, R2) for a pair; false when the input is exhausted
+	 */
+	bool nextAlns(std::shared_ptr<BamAlignment> & first, std::shared_ptr<BamAlignment> & second) {
+		std::lock_guard<std::mutex> lock(mut_);
+		while (true) {
+			if (!orphans_.empty()) {
+				first = std::move(orphans_.back());
+				orphans_.pop_back();
+				return true;
+			}
+			if (done_) {
+				return false;
+			}
+			if (!bReader_.GetNextAlignment(bAln_)) {
+				for (const auto & name : alnCache_.getNames()) {
+					orphans_.emplace_back(alnCache_.get(name));
+					alnCache_.remove(name);
+				}
+				if (regionPos_ + 1 < regions_.size()) {
+					setRegion(regionPos_ + 1);
+				} else {
+					done_ = true;
+				}
+				continue;
+			}
+			if (!bAln_.IsPrimaryAlignment()) {
+				continue;
+			}
+			if (!regions_.empty()) {
+				if (regions_[regionPos_].getPercInRegion(bAln_, bReader_.GetReferenceData()) < percInRegion_) {
+					continue;
+				}
+				if (bAln_.IsPaired() && bAln_.MateRefID != bAln_.RefID) {
+					continue;
+				}
+			}
+			if (!bAln_.IsPaired()) {
+				first = std::make_shared<BamAlignment>(bAln_);
+				return true;
+			}
+			auto search = alnCache_.get(bAln_.Name);
+			if (nullptr == search) {
+				alnCache_.add(bAln_);
+				continue;
+			}
+			alnCache_.remove(bAln_.Name);
+			if (bAln_.IsFirstMate()) {
+				first = std::make_shared<BamAlignment>(bAln_);
+				second = std::move(search);
+			} else {
+				first = std::move(search);
+				second = std::make_shared<BamAlignment>(bAln_);
+			}
+			return true;
+		}
+	}
+};
+
+/**@brief The reads to extract: fastq files (paired and/or single) or a bam file read directly
+ */
+struct ExtractionInput {
+	SeqIOOptions paired_;   //!< unused when firstName_ is empty
+	SeqIOOptions singles_;  //!< unused when firstName_ is empty
+	bfs::path bamFnp_;      //!< when set, read instead of the fastqs
+	std::vector<GenomicRegion> bamRegions_; //!< empty for the whole bam
+	double bamPercInRegion_{0.50};
+	std::string lowerCaseBases_;
+};
+
+/**@brief Run every input read through pairFunc or singleFunc across numThreads workers, adding each worker's counts to totalCounts
+ */
+void processInputReads(const ExtractionInput & input, uint32_t numThreads,
+		UniqueKmerSetHelper::ProcessReadForExtractingCounts & totalCounts,
+		const std::function<void(PairedRead &, UniqueKmerSetHelper::ProcessReadForExtractingCounts &)> & pairFunc,
+		const std::function<void(seqInfo &, UniqueKmerSetHelper::ProcessReadForExtractingCounts &)> & singleFunc) {
+	std::mutex countsMut;
+	auto addCounts = [&countsMut, &totalCounts](const UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+		std::lock_guard<std::mutex> lock(countsMut);
+		totalCounts.addOtherCounts(counts);
+	};
+	if (!input.bamFnp_.empty()) {
+		BamPairStream stream(input.bamFnp_, input.bamRegions_, input.bamPercInRegion_, input.lowerCaseBases_);
+		std::function<void()> work = [&stream, &pairFunc, &singleFunc, &addCounts]() {
+			BamPairStream::Record rec;
+			UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
+			while (stream.getNext(rec)) {
+				if (rec.paired_) {
+					pairFunc(rec.pseq_, currentCounts);
+				} else {
+					singleFunc(rec.single_, currentCounts);
+				}
+			}
+			addCounts(currentCounts);
+		};
+		njh::concurrent::runVoidFunctionThreaded(work, numThreads);
+		return;
+	}
+	if (!input.paired_.firstName_.empty()) {
+		SeqInput reader(input.paired_);
+		reader.openIn();
+		std::function<void()> work = [&reader, &pairFunc, &addCounts]() {
+			PairedRead pseq;
+			UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
+			while (reader.readNextReadLock(pseq)) {
+				pairFunc(pseq, currentCounts);
+			}
+			addCounts(currentCounts);
+		};
+		njh::concurrent::runVoidFunctionThreaded(work, numThreads);
+	}
+	if (!input.singles_.firstName_.empty()) {
+		SeqInput reader(input.singles_);
+		reader.openIn();
+		std::function<void()> work = [&reader, &singleFunc, &addCounts]() {
+			seqInfo seq;
+			UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
+			while (reader.readNextReadLock(seq)) {
+				singleFunc(seq, currentCounts);
+			}
+			addCounts(currentCounts);
+		};
+		njh::concurrent::runVoidFunctionThreaded(work, numThreads);
+	}
+}
+
+/**@brief Extract a pair (together or separately per extractingPars), or just the mate that passes QC
+ */
+void extractPair(PairedRead & pseq,
+		const std::unordered_map<std::string, std::unordered_set<uint64_t>> & uniqueKmersPerSet,
+		const UniqueKmerSetHelper::ProcessReadForExtractingPars & extractingPars,
+		MultiSeqIO & seqOut, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+	bool firstMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.seqBase_, extractingPars, counts);
+	bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars, counts);
+	if (firstMatePassQcCheck && secondMatePassQcCheck) {
+		if (extractingPars.compPars.pairsSeparate) {
+			UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet, extractingPars, seqOut, counts);
+		} else {
+			UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet, extractingPars, seqOut, counts);
+		}
+	} else if (firstMatePassQcCheck) {
+		pseq.seqBase_.name_.append("_firstMate");
+		UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet, extractingPars, seqOut, counts);
+	} else if (secondMatePassQcCheck) {
+		pseq.mateSeqBase_.name_.append("_secondMate");
+		UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars, seqOut, counts);
+	}
+}
+
+void extractSingle(seqInfo & seq,
+		const std::unordered_map<std::string, std::unordered_set<uint64_t>> & uniqueKmersPerSet,
+		const UniqueKmerSetHelper::ProcessReadForExtractingPars & extractingPars,
+		MultiSeqIO & seqOut, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+	if (UniqueKmerSetHelper::readPassesQCChecks(seq, extractingPars, counts)) {
+		UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet, extractingPars, seqOut, counts);
+	}
+}
+
 /**@brief Build one strand-bias k-mer corrector per set from the reads the final extraction will write.
  *
  * Read-only pass over the same inputs the final extraction uses, after the k-mer sets are frozen.
@@ -158,7 +397,7 @@ namespace {
  * must also show the reference base degraded on the strand carrying the candidate.
  */
 std::shared_ptr<const std::unordered_map<std::string, std::shared_ptr<njhseq::StrandBiasKmerCorrector>>>
-buildStrandBiasCorrectorsPerSet(const SeqIOOptions & pairedOpts, const SeqIOOptions & singlesOpts,
+buildStrandBiasCorrectorsPerSet(const ExtractionInput & input,
 		const std::unordered_map<std::string, std::unordered_set<uint64_t>> & uniqueKmersPerSet,
 		UniqueKmerSetHelper::ProcessReadForExtractingPars extractingPars,
 		const njhseq::StrandBiasKmerCorrectionPars & sbPars,
@@ -185,30 +424,23 @@ buildStrandBiasCorrectorsPerSet(const SeqIOOptions & pairedOpts, const SeqIOOpti
 		for (const auto q : seq.qual_) { rd.quals_.emplace_back(static_cast<uint8_t>(q)); }
 		v.emplace_back(std::move(rd));
 	};
-	if (!pairedOpts.firstName_.empty()) {
-		SeqInput reader(pairedOpts);
-		reader.openIn();
-		PairedRead pseq;
-		uint64_t fragment = 0;
-		while (reader.readNextRead(pseq)) {
-			auto first = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, extractingPars.compPars);
-			auto second = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars.compPars);
-			//compareReadToSets has already flipped each mate into its winning set's orientation
-			keep(first.winnerSet, pseq.seqBase_, first.winnerRevComp, fragment);
-			keep(second.winnerSet, pseq.mateSeqBase_, !second.winnerRevComp, fragment);
-			++fragment;
-		}
-	}
-	if (!singlesOpts.firstName_.empty()) {
-		SeqInput reader(singlesOpts);
-		reader.openIn();
-		seqInfo seq;
-		while (reader.readNextRead(seq)) {
-			auto res = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
-			const bool secondMate = njh::endsWith(seq.name_, "_secondMate");
-			keep(res.winnerSet, seq, secondMate ? !res.winnerRevComp : res.winnerRevComp, std::numeric_limits<uint64_t>::max());
-		}
-	}
+	//one worker, so reads are kept in input order and fragment ids need no lock
+	uint64_t fragment = 0;
+	UniqueKmerSetHelper::ProcessReadForExtractingCounts unusedCounts;
+	processInputReads(input, 1, unusedCounts,
+			[&](PairedRead & pseq, UniqueKmerSetHelper::ProcessReadForExtractingCounts &) {
+				auto first = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet, extractingPars.compPars);
+				auto second = UniqueKmerSetHelper::compareReadToSets(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars.compPars);
+				//compareReadToSets has already flipped each mate into its winning set's orientation
+				keep(first.winnerSet, pseq.seqBase_, first.winnerRevComp, fragment);
+				keep(second.winnerSet, pseq.mateSeqBase_, !second.winnerRevComp, fragment);
+				++fragment;
+			},
+			[&](seqInfo & seq, UniqueKmerSetHelper::ProcessReadForExtractingCounts &) {
+				auto res = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
+				const bool secondMate = njh::endsWith(seq.name_, "_secondMate");
+				keep(res.winnerSet, seq, secondMate ? !res.winnerRevComp : res.winnerRevComp, std::numeric_limits<uint64_t>::max());
+			});
 	for (auto & setReads : perSet) {
 		if (setReads.second.size() < 50) { continue; }
 		auto corrector = std::make_shared<njhseq::StrandBiasKmerCorrector>(sbPars);
@@ -493,41 +725,21 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 	UniqueKmerSetHelper::ProcessReadForExtractingCounts initialCounts;
 
 	std::mutex mut;
-	OutOptions bamExtractOut(njh::files::make_path(setUp.pars_.directoryName_, "bamExtract"));
-	bamExtractOut.append_ = true;
+	//to make below count correctly, make sure mate is automatically reversed complemented
+	setUp.pars_.ioOptions_.revComplMate_ = true;
+	ExtractionInput input;
+	input.lowerCaseBases_ = setUp.pars_.ioOptions_.lowerCaseBases_;
 	if (bamFnpSet) {
-		watch.startNewLap(njh::pasteAsStr("bam extract files"));
+		//read straight from the bam on every pass, handing out each pair or single as soon as it's complete
 		njh::files::checkExistenceThrow(bamFnp, __PRETTY_FUNCTION__);
-		BamExtractor bExtractor(setUp.pars_.verbose_);
-		if (bamExtractBedFnp.empty()) {
-			bExtractor.writeExtractReadsFromBam(bamFnp, bamExtractOut);
-		} else {
-			auto regions = gatherRegions(bamExtractBedFnp.string(), "", setUp.pars_.verbose_);
-			for (const auto &region: regions) {
-				bExtractor.writeExtractReadsFromBamRegion(bamFnp,
-																									region, bamExtractBedPercInRegion, bamExtractOut);
-			}
+		input.bamFnp_ = bamFnp;
+		input.bamPercInRegion_ = bamExtractBedPercInRegion;
+		if (!bamExtractBedFnp.empty()) {
+			input.bamRegions_ = gatherRegions(bamExtractBedFnp.string(), "", setUp.pars_.verbose_);
 		}
-
-		bfs::path bamExtractR1Fnp = bamExtractOut.outFilename_.string() + "_R1.fastq.gz";
-		bfs::path bamExtractR2Fnp = bamExtractOut.outFilename_.string() + "_R2.fastq.gz";
-		bfs::path bamExtractFnp = bamExtractOut.outFilename_.string() + ".fastq.gz";
-		if (exists(bamExtractR1Fnp)) {
-			setUp.pars_.ioOptions_ = SeqIOOptions::genPairedInGz(bamExtractR1Fnp, bamExtractR2Fnp);
-//			setUp.pars_.ioOptions_.inFormat_ = SeqIOOptions::inFormats::FASTQPAIREDGZ;
-//			setUp.pars_.ioOptions_.outFormat_ = SeqIOOptions::outFormats::FASTQPAIREDGZ;
-//			setUp.pars_.ioOptions_.firstName_ = bamExtractR1Fnp;
-//			setUp.pars_.ioOptions_.firstName_ = bamExtractR2Fnp;
-		}
-		if (exists(bamExtractFnp)) {
-			singlesOption = SeqIOOptions::genFastqInGz(bamExtractFnp);
-//			singlesOption.inFormat_ = SeqIOOptions::inFormats::FASTQGZ;
-//			singlesOption.outFormat_ = SeqIOOptions::outFormats::FASTQGZ;
-//			singlesOption.firstName_ = bamExtractFnp;
-		}
-		if(setUp.pars_.verbose_){
-			std::cout << watch.getLapName() << "\t" << watch.timeLapFormatted() <<std::endl;
-		}
+	} else {
+		input.paired_ = setUp.pars_.ioOptions_;
+		input.singles_ = singlesOption;
 	}
 
 	watch.startNewLap("reading in unique kmer table");
@@ -595,105 +807,13 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 		initialSeqOut.addReader("undetermined-single", SeqIOOptions::genFastqOut(njh::files::make_path(setUp.pars_.directoryName_, "undetermined")));
 		initialSeqOut.addReader("multihit-single", SeqIOOptions::genFastqOut(njh::files::make_path(setUp.pars_.directoryName_, "multihit")));
 
-		//to make below count correctly, make sure mate is automatically reversed complemented
-		setUp.pars_.ioOptions_.revComplMate_ = true;
-
-		if (!setUp.pars_.ioOptions_.firstName_.empty()) {
-			SeqInput reader(setUp.pars_.ioOptions_);
-			reader.openIn();
-			std::function<void()> readInComp;
-
-			if(extractingPars.compPars.pairsSeparate){
-				readInComp = [&reader, &uniqueKmersPerSet,
-								&mut, &extractingPars, &initialSeqOut, &initialCounts
-
-				]() {
-					PairedRead pseq;
-					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-					while (reader.readNextReadLock(pseq)) {
-						bool firstMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.seqBase_, extractingPars,currentCounts);
-						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
-						if(firstMatePassQcCheck && secondMatePassQcCheck) {
-							UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet,
-																							extractingPars, initialSeqOut,
-																							currentCounts
-																							);
-						} else if(firstMatePassQcCheck) {
-							pseq.seqBase_.name_.append("_firstMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, initialSeqOut,
-																		currentCounts);
-						} else if(secondMatePassQcCheck) {
-							pseq.mateSeqBase_.name_.append("_secondMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, initialSeqOut,
-																		currentCounts);
-						}
-					}
-					{
-						std::lock_guard<std::mutex> lockGuard(mut);
-						initialCounts.addOtherCounts(currentCounts);
-					}
-				};
-			}else{
-				readInComp = [&reader, &uniqueKmersPerSet,
-								&mut, &extractingPars, &initialSeqOut, &initialCounts
-
-				]() {
-					PairedRead pseq;
-					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-					while (reader.readNextReadLock(pseq)) {
-						bool firstMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.seqBase_, extractingPars,currentCounts);
-						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
-			      if(firstMatePassQcCheck && secondMatePassQcCheck) {
-				      UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet,
-																							extractingPars, initialSeqOut,
-																							currentCounts
-																							);
-			      } else if(firstMatePassQcCheck) {
-			      	pseq.seqBase_.name_.append("_firstMate");
-			      	UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, initialSeqOut,
-																		currentCounts);
-			      } else if(secondMatePassQcCheck) {
-			      	pseq.mateSeqBase_.name_.append("_secondMate");
-			      	UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, initialSeqOut,
-																		currentCounts);
-			      }
-					}
-					{
-						std::lock_guard<std::mutex> lockGuard(mut);
-						initialCounts.addOtherCounts(currentCounts);
-					}
-				};
-			}
-			njh::concurrent::runVoidFunctionThreaded(readInComp, numThreads);
-		}
-		if (!singlesOption.firstName_.empty()) {
-			SeqInput reader(singlesOption);
-			reader.openIn();
-			std::function<void()> readInComp = [&reader, &uniqueKmersPerSet,
-							&mut, &extractingPars, &initialSeqOut, &initialCounts
-
-//							, &testReads
-			]() {
-				seqInfo seq;
-				UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-				while (reader.readNextReadLock(seq)) {
-					if(UniqueKmerSetHelper::readPassesQCChecks(seq,extractingPars,currentCounts)) {
-						UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet,
-																								extractingPars, initialSeqOut,
-																								currentCounts);
-					}
-				}
-				{
-					std::lock_guard<std::mutex> lockGuard(mut);
-					initialCounts.addOtherCounts(currentCounts);
-				}
-			};
-			njh::concurrent::runVoidFunctionThreaded(readInComp, numThreads);
-		}
+		processInputReads(input, numThreads, initialCounts,
+				[&](PairedRead & pseq, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+					extractPair(pseq, uniqueKmersPerSet, extractingPars, initialSeqOut, counts);
+				},
+				[&](seqInfo & seq, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+					extractSingle(seq, uniqueKmersPerSet, extractingPars, initialSeqOut, counts);
+				});
 		initialCounts.writeOutCounts(outCounts,extractingPars,uniqueKmersPerSet,"initial");
 		{
 			auto totalReadCnt = initialCounts.getTotalCounts();
@@ -1193,7 +1313,7 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 		if (sbPars.on_) {
 			watch.startNewLap("build strand bias corrections");
 			extractingPars.strandBiasCorrectors = buildStrandBiasCorrectorsPerSet(
-					setUp.pars_.ioOptions_, singlesOption, uniqueKmersPerSet, extractingPars, sbPars, strandBiasMaxReadsPerSet, std::cout);
+					input, uniqueKmersPerSet, extractingPars, sbPars, strandBiasMaxReadsPerSet, std::cout);
 			watch.startNewLap("final extraction");
 		}
 
@@ -1201,101 +1321,13 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 			extractingPars.writeMultiHitSeparate = true;
 		}
 		extractingPars.compPars.pairsSeparate = finalExtractionPairsSeparate;
-		if (!setUp.pars_.ioOptions_.firstName_.empty()) {
-			SeqInput reader(setUp.pars_.ioOptions_);
-			reader.openIn();
-
-			std::function<void()> readInComp;
-
-			if(extractingPars.compPars.pairsSeparate){
-				readInComp = [&reader, &uniqueKmersPerSet,
-								&mut, &extractingPars, &finalSeqOut, &finalCounts
-				]() {
-					PairedRead pseq;
-					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-					while (reader.readNextReadLock(pseq)) {
-						bool firstMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.seqBase_, extractingPars,currentCounts);
-						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
-						if(firstMatePassQcCheck && secondMatePassQcCheck) {
-							UniqueKmerSetHelper::processReadForExtractingPairsSeparate(pseq, uniqueKmersPerSet,
-																																			 extractingPars, finalSeqOut,
-																																			 currentCounts
-																							);
-						} else if(firstMatePassQcCheck) {
-							pseq.seqBase_.name_.append("_firstMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, finalSeqOut,
-																		currentCounts);
-						} else if(secondMatePassQcCheck) {
-							pseq.mateSeqBase_.name_.append("_secondMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, finalSeqOut,
-																		currentCounts);
-						}
-					}
-					{
-						std::lock_guard<std::mutex> lockGuard(mut);
-						finalCounts.addOtherCounts(currentCounts);
-					}
-				};
-			}else{
-				readInComp = [&reader, &uniqueKmersPerSet,
-								&mut, &extractingPars, &finalSeqOut, &finalCounts
-				]() {
-					PairedRead pseq;
-					UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-					while (reader.readNextReadLock(pseq)) {
-						bool firstMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.seqBase_, extractingPars,currentCounts);
-						bool secondMatePassQcCheck = UniqueKmerSetHelper::readPassesQCChecks(pseq.mateSeqBase_, extractingPars,currentCounts);
-						if(firstMatePassQcCheck && secondMatePassQcCheck) {
-							UniqueKmerSetHelper::processReadForExtractingPairsTogether(pseq, uniqueKmersPerSet,
-																																			 extractingPars, finalSeqOut,
-																																			 currentCounts
-																							);
-						} else if(firstMatePassQcCheck) {
-							pseq.seqBase_.name_.append("_firstMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet,
-																		extractingPars, finalSeqOut,
-																		currentCounts);
-						} else if(secondMatePassQcCheck) {
-							pseq.mateSeqBase_.name_.append("_secondMate");
-							UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet,
-																		extractingPars, finalSeqOut,
-																		currentCounts);
-						}
-					}
-					{
-						std::lock_guard<std::mutex> lockGuard(mut);
-						finalCounts.addOtherCounts(currentCounts);
-					}
-				};
-			}
-			njh::concurrent::runVoidFunctionThreaded(readInComp, numThreads);
-		}
-		if (!singlesOption.firstName_.empty()) {
-			SeqInput reader(singlesOption);
-			reader.openIn();
-			std::function<void()> readInComp = [&reader, &uniqueKmersPerSet,
-							&mut, &extractingPars, &finalSeqOut, &finalCounts
-//							, &testReads
-			]() {
-				seqInfo seq;
-				UniqueKmerSetHelper::ProcessReadForExtractingCounts currentCounts;
-				while (reader.readNextReadLock(seq)) {
-					if(UniqueKmerSetHelper::readPassesQCChecks(seq,extractingPars,currentCounts)) {
-						UniqueKmerSetHelper::processReadForExtracting(seq, uniqueKmersPerSet,
-						                                              extractingPars, finalSeqOut,
-						                                              currentCounts
-						);
-					}
-				}
-				{
-					std::lock_guard<std::mutex> lockGuard(mut);
-					finalCounts.addOtherCounts(currentCounts);
-				}
-			};
-			njh::concurrent::runVoidFunctionThreaded(readInComp, numThreads);
-		}
+		processInputReads(input, numThreads, finalCounts,
+				[&](PairedRead & pseq, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+					extractPair(pseq, uniqueKmersPerSet, extractingPars, finalSeqOut, counts);
+				},
+				[&](seqInfo & seq, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
+					extractSingle(seq, uniqueKmersPerSet, extractingPars, finalSeqOut, counts);
+				});
 		finalCounts.writeOutCounts(outCounts,extractingPars,uniqueKmersPerSet,"final");
 		{
 			auto totalReadCnt = finalCounts.getTotalCounts();
@@ -1369,22 +1401,6 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 		KmerCollectionIO::writeHashedCollections(finalUniqueKmerSetsOut, uniqueKmersPerSet, extractingPars.compPars.klen);
 		OutputStream nonUniqueKmerSets(njh::files::make_path(setUp.pars_.directoryName_, "nonUniqueKmers_finalUniqueKmerSets.tsv.gz"));
 		KmerCollectionIO::writeHashedCollection(nonUniqueKmerSets, nonUniqueRegionName, nonUniqueKmersPerSet, extractingPars.compPars.klen);
-	}
-	if(!keepTemporaryFiles){
-		if (bamFnpSet) {
-			watch.startNewLap(njh::pasteAsStr("remove bam extracted files"));
-
-			bfs::path bamExtractR1Fnp = bamExtractOut.outFilename_.string() + "_R1.fastq.gz";
-			bfs::path bamExtractR2Fnp = bamExtractOut.outFilename_.string() + "_R2.fastq.gz";
-			bfs::path bamExtractFnp = bamExtractOut.outFilename_.string() + ".fastq.gz";
-			if (exists(bamExtractR1Fnp)) {
-				bfs::remove(bamExtractR1Fnp);
-				bfs::remove(bamExtractR2Fnp);
-			}
-			if (exists(bamExtractFnp)) {
-				bfs::remove(bamExtractFnp);
-			}
-		}
 	}
 	watch.logLapTimes(setUp.rLog_.runLogFile_, true, 6, true);
 	return 0;

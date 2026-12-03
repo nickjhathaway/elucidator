@@ -94,6 +94,7 @@ bamExpRunner::bamExpRunner()
 					 addFunc("bamCovBasesRough", bamCovBasesRough, false),
 					 addFunc("bamCov", bamCov, false),
 					 addFunc("BamFilterByChromsToBam", BamFilterByChromsToBam, false),
+					 addFunc("BamAssignPairsBySpecies", BamAssignPairsBySpecies, false),
 					 addFunc("BamGetSpanningReadsForRegionLongReads", BamGetSpanningReadsForRegionLongReads, false),
            addFunc("getMateMapLocationForRegion", getMateMapLocationForRegion, false),
           	 addFunc("mergeImproperMatePositions", mergeImproperMatePositions, false),
@@ -820,11 +821,11 @@ int bamExpRunner::bamMultiPairStats(const njh::progutils::CmdArgs & inputCommand
 				//just counting pairs
 				if(bAln.IsPaired()){
 					++(val->totalPairCnt_);
-					if(bAln.IsMateMapped() && bAln.MateRefID == bAln.RefID && std::abs(bAln.InsertSize) <= insertSizeCutOff){
+					if(bAln.IsMateMapped() && bAln.MateRefID == bAln.RefID && static_cast<uint32_t>(std::abs(bAln.InsertSize)) <= insertSizeCutOff){
 						++(val->properPairCnt_);
 					}else if(!bAln.IsMateMapped()){
 						++(val->mateUnmappedCnt_);
-					}else if(bAln.IsMateMapped() && (bAln.MateRefID != bAln.RefID || std::abs(bAln.InsertSize) > insertSizeCutOff) ){
+					}else if(bAln.IsMateMapped() && (bAln.MateRefID != bAln.RefID || static_cast<uint32_t>(std::abs(bAln.InsertSize)) > insertSizeCutOff) ){
 						++(val->discordantCnt_);
 					}
 				}
@@ -1328,10 +1329,7 @@ int bamExpRunner::bamToBed(const njh::progutils::CmdArgs & inputCommands){
 			}
 			std::string app = "";
 			if(appendCigarString){
-				app += "-";
-				for(const auto & cigar : bAln.CigarData){
-					app += njh::pasteAsStr(cigar.Type, cigar.Length);
-				}
+				app += "-" + genCigarStr(bAln);
 			}
 			auto alnSize = bAln.GetEndPosition() - bAln.Position ;
 			if(alnSize < maxAlnSize && alnSize > minAlnSize){
@@ -1612,7 +1610,7 @@ int bamExpRunner::getInsertSizesStats(const njh::progutils::CmdArgs & inputComma
 						aln.IsPrimaryAlignment() &&
 						aln.IsReverseStrand() != aln.IsMateReverseStrand()) {
 					if (aln.RefID == aln.MateRefID) {
-						if(std::abs(aln.InsertSize) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
+						if(static_cast<uint32_t>(std::abs(aln.InsertSize)) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
 							continue;
 						}
 						++totalCount;

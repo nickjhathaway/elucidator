@@ -283,7 +283,7 @@ int bamExpRunner::connectFaceAwayMatesRegions(
         // ++counts[mappingDirectionStatus];
 
         if (njh::in(mappingDirectionStatus, faceaway_status) &&
-            std::abs(bAln.InsertSize) >= minInsertSize) {
+            static_cast<uint32_t>(std::abs(bAln.InsertSize)) >= minInsertSize) {
 
           auto bAlnRegion = GenomicRegion(bAln, refData);
           auto bAlnMateRegion = GenomicRegion(bAln.Name,
@@ -380,7 +380,7 @@ int bamExpRunner::connectFaceAwayMatesRegions(
                                                         "::", njh::boolToStr(bAln.Position > bAln.MatePosition));
 
           if (njh::in(mappingDirectionStatus, faceaway_status) &&
-              std::abs(bAln.InsertSize) >= minInsertSize) {
+              static_cast<uint32_t>(std::abs(bAln.InsertSize)) >= minInsertSize) {
             auto bAlnRegion = GenomicRegion(bAln, refData);
             auto bAlnMateRegion = GenomicRegion(bAln.Name,
                                                 refData[bAln.MateRefID].RefName, bAln.MatePosition,

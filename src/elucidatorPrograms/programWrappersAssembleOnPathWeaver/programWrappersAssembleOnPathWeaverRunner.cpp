@@ -3611,7 +3611,7 @@ int programWrappersAssembleOnPathWeaverRunner::runPolyteOnPathWeaverRegions(cons
 							aln.IsPrimaryAlignment() &&
 							aln.IsReverseStrand() != aln.IsMateReverseStrand()) {
 						if (aln.RefID == aln.MateRefID) {
-							if(std::abs(aln.InsertSize) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
+							if(static_cast<uint32_t>(std::abs(aln.InsertSize)) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
 								continue;
 							}
 							currentInsertSizes.emplace_back(std::abs(aln.InsertSize));
@@ -4959,7 +4959,7 @@ int programWrappersAssembleOnPathWeaverRunner::runPRICEOnPathWeaverRegions(const
 							aln.IsPrimaryAlignment() &&
 							aln.IsReverseStrand() != aln.IsMateReverseStrand()) {
 						if (aln.RefID == aln.MateRefID) {
-							if(std::abs(aln.InsertSize) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
+							if(static_cast<uint32_t>(std::abs(aln.InsertSize)) > hardInsertSizeCutOff || aln.MapQuality < mapQualityCutOff){
 								continue;
 							}
 							currentInsertSizes.emplace_back(std::abs(aln.InsertSize));
