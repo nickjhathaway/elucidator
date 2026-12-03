@@ -67,7 +67,7 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 	setUp.examples_.emplace_back("MASTERPROGRAM SUBPROGRAM --bam sample.bam --contigLabels contig_labels.tsv --out sample");
 	setUp.setOption(contigLabelsFnp, "--contigLabels", "contig to species table, two tab separated columns (contig, species), every contig in the bam must be listed", true);
 	setUp.setOption(minScoreMargin, "--minScoreMargin", "a pair is assigned when the top species' score beats every other species' by at least this much, otherwise it's ambiguous");
-	setUp.setOption(ambiguousTo, "--ambiguousTo", "give ambiguous pairs to this species when it's one of the species tied at the top");
+	setUp.setOption(ambiguousTo, "--ambiguousTo", "give ambiguous pairs to this species when it's one of the species tied at the top, or mostAbundant: give each tied set's pairs to its species with the most unique pairs in this bam (left ambiguous when none of them has any)");
 	setUp.setOption(writeDetails, "--writeDetails", "write each pair's species scores to <out>_details.tsv.gz");
 	setUp.processReadInNames({"--bam"}, true);
 	setUp.processWritingOptions(outOpts);
@@ -108,13 +108,14 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 			 << ", e.g. " << njh::conToStr(VecStr(unlabeled.begin(), unlabeled.begin() + std::min<size_t>(5, unlabeled.size())), ",") << "\n";
 		throw std::runtime_error{ss.str()};
 	}
-	if (!ambiguousTo.empty() && !njh::in(ambiguousTo, speciesIndex)) {
+	const bool toMostAbundant = "mostAbundant" == ambiguousTo;
+	if (!ambiguousTo.empty() && !toMostAbundant && !njh::in(ambiguousTo, speciesIndex)) {
 		std::stringstream ss;
-		ss << __PRETTY_FUNCTION__ << ", error " << "--ambiguousTo " << ambiguousTo << " isn't a species of the bam's contigs, options: " << njh::conToStr(speciesNames, ",") << "\n";
+		ss << __PRETTY_FUNCTION__ << ", error " << "--ambiguousTo " << ambiguousTo << " isn't a species of the bam's contigs or mostAbundant, options: " << njh::conToStr(speciesNames, ",") << "\n";
 		throw std::runtime_error{ss.str()};
 	}
 	const uint32_t nSpecies = speciesNames.size();
-	const uint32_t ambiguousToIdx = ambiguousTo.empty() ? nSpecies : speciesIndex[ambiguousTo];
+	const uint32_t ambiguousToIdx = ambiguousTo.empty() || toMostAbundant ? nSpecies : speciesIndex[ambiguousTo];
 
 	// writers, opened now so every species gets its files even when it gets no pairs
 	auto pairedWriter = [&outOpts](const std::string & name) {
@@ -149,7 +150,10 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 	uint64_t unmappedPairs = 0;
 	uint64_t orphanReads = 0;
 	std::map<std::string, uint64_t> ambiguousSets;
-	std::map<std::string, bool> ambiguousSetGiven;
+	std::map<std::string, std::string> ambiguousSetGivenTo;
+	// mostAbundant: each tied set's pairs are held in a temporary file until the unique counts are known
+	std::map<std::string, std::unique_ptr<SeqOutput>> heldSetWriters;
+	std::map<std::string, std::vector<uint32_t>> heldSetSpecies;
 
 	// one read name's records
 	std::vector<BamAlignment> group;
@@ -204,9 +208,11 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 			assignment = "unmapped";
 		} else {
 			uint32_t topSpecies = nSpecies;
+			std::vector<uint32_t> candidateIdxs;
 			for (uint32_t sp = 0; sp < nSpecies; ++sp) {
 				if (noScore != scores[sp] && (scores[sp] == top || top - scores[sp] < minScoreMargin)) {
 					candidates.emplace_back(speciesNames[sp]);
+					candidateIdxs.emplace_back(sp);
 					topSpecies = sp;
 				}
 			}
@@ -218,8 +224,16 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 				const auto candidatesStr = njh::conToStr(candidates, ",");
 				++ambiguousSets[candidatesStr];
 				const bool give = nSpecies != ambiguousToIdx && njh::in(ambiguousTo, candidates);
-				ambiguousSetGiven[candidatesStr] = give;
-				if (give) {
+				ambiguousSetGivenTo[candidatesStr] = give ? ambiguousTo : std::string(".");
+				if (toMostAbundant) {
+					auto held = heldSetWriters.find(candidatesStr);
+					if (heldSetWriters.end() == held) {
+						held = heldSetWriters.emplace(candidatesStr, pairedWriter("ambiguousHeld" + std::to_string(heldSetWriters.size()))).first;
+						heldSetSpecies[candidatesStr] = candidateIdxs;
+					}
+					held->second->openWrite(pair);
+					assignment = "ambiguous:mostAbundant";
+				} else if (give) {
 					++ambiguousGiven[ambiguousToIdx];
 					speciesWriters[ambiguousToIdx]->openWrite(pair);
 					assignment = "ambiguous:" + ambiguousTo;
@@ -256,6 +270,36 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 		processGroup();
 	}
 
+	// mostAbundant: each held set goes to its species with the most unique pairs, ties to the first in bam order
+	for (auto & held : heldSetWriters) {
+		const auto r1Fnp = held.second->getPrimaryOutFnp();
+		const auto r2Fnp = held.second->getSecondaryOutFnp();
+		held.second->closeOut();
+		uint32_t winner = nSpecies;
+		for (const auto sp : heldSetSpecies[held.first]) {
+			if (uniquePairs[sp] > 0 && (nSpecies == winner || uniquePairs[sp] > uniquePairs[winner])) {
+				winner = sp;
+			}
+		}
+		const uint64_t nPairs = ambiguousSets[held.first];
+		auto & dest = nSpecies == winner ? ambiguousWriter : speciesWriters[winner];
+		if (nSpecies == winner) {
+			ambiguousPairs += nPairs;
+		} else {
+			ambiguousGiven[winner] += nPairs;
+			ambiguousSetGivenTo[held.first] = speciesNames[winner];
+		}
+		SeqInput reader(SeqIOOptions::genPairedInGz(r1Fnp, r2Fnp));
+		reader.openIn();
+		PairedRead pair;
+		while (reader.readNextRead(pair)) {
+			dest->openWrite(pair);
+		}
+		reader.closeIn();
+		bfs::remove(r1Fnp);
+		bfs::remove(r2Fnp);
+	}
+
 	uint64_t totalPairs = unmappedPairs + ambiguousPairs;
 	for (uint32_t sp = 0; sp < nSpecies; ++sp) {
 		totalPairs += uniquePairs[sp] + ambiguousGiven[sp];
@@ -282,7 +326,7 @@ int bamExpRunner::BamAssignPairsBySpecies(const njh::progutils::CmdArgs & inputC
 		OutputStream setsOut(setsOpts);
 		setsOut << "candidates\tpairs\tgivenTo" << "\n";
 		for (const auto & set : ambiguousSets) {
-			setsOut << set.first << "\t" << set.second << "\t" << (ambiguousSetGiven[set.first] ? ambiguousTo : std::string(".")) << "\n";
+			setsOut << set.first << "\t" << set.second << "\t" << ambiguousSetGivenTo[set.first] << "\n";
 		}
 	}
 	if (setUp.pars_.verbose_) {
