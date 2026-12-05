@@ -34,6 +34,7 @@ class programWrappersAssembleOnPathWeaverRunner : public njh::progutils::Program
 	static int runIDBAUDOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 	static int runMIRAOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 	static int runFermiLiteOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runMHM2OnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 
 
 	static int runUnicyclerOnPathWeaverRegionsAndUnmapped(const njh::progutils::CmdArgs & inputCommands);
@@ -70,6 +71,7 @@ class programWrappersAssembleOnPathWeaverRunner : public njh::progutils::Program
 	static int runIDBAUDOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 	static int runMIRAOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 	static int runFermiLiteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runMHM2OnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 
 
 

@@ -49,6 +49,7 @@ kmerSetExpRunner::kmerSetExpRunner()
             addFunc("writeSpeciesKmerTables", writeSpeciesKmerTables, false),
             addFunc("speciesAssignmentMatrix", speciesAssignmentMatrix, false),
             addFunc("speciesScreenCall", speciesScreenCall, false),
+            addFunc("bamSpeciesScreenExtract", bamSpeciesScreenExtract, false),
 
 //,
 //

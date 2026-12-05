@@ -45,6 +45,7 @@ public:
 	static int writeSpeciesKmerTables(const njh::progutils::CmdArgs & inputCommands);
 	static int speciesAssignmentMatrix(const njh::progutils::CmdArgs & inputCommands);
 	static int speciesScreenCall(const njh::progutils::CmdArgs & inputCommands);
+	static int bamSpeciesScreenExtract(const njh::progutils::CmdArgs & inputCommands);
 	static int createMinimallyNonRedundantDownSampledSet(const njh::progutils::CmdArgs & inputCommands);
 
 

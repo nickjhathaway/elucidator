@@ -271,6 +271,171 @@ struct DefaultAssembleNameInfo{
 
 };
 
+/**@brief Name info for MetaHipMer2 (MHM2) contigs from final_assembly.fasta
+ *
+ * MHM2 writes the header as "><name> <depth>", where depth is the contig's mean k-mer depth: ">scaffold_12 35.2" in
+ * upstream MHM2 2.2 (printed with 3 significant digits, so a deep contig can be ">scaffold_3 1.23e+03") and
+ * ">Contig12 35.000000" in the 2.0 mhm2_staging code. Anything after the depth (e.g. a "_Comp" added by re-orienting,
+ * or meta data) is ignored.
+ */
+struct MHM2AssembleNameInfo{
+
+	explicit MHM2AssembleNameInfo(std::string fullname):fullname_(std::move(fullname)){
+		std::smatch match;
+		if(!std::regex_match(fullname_, match, mhm2NamePat_)){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error in processing " << fullname_ << " for basic assembly info" << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		nodeName_ = match[1];
+		coverage_ = njh::StrToNumConverter::stoToNum<double>(match[2]);
+	}
+
+	std::string fullname_;
+	std::regex mhm2NamePat_ = std::regex(R"((\S+)\s+([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(.*))");
+	[[maybe_unused]] std::string nodeName_;
+	double coverage_ {0.0};
+};
+
+/**@brief The read files written for MHM2 by writeReadsForMHM2(), an empty path means there were no reads of that kind
+ *
+ */
+struct MHM2InputReads{
+	bfs::path interleavedFnp_;
+	bfs::path unpairedFnp_;
+	uint32_t pairs_{0};
+	uint32_t singles_{0};
+};
+
+/**@brief Write reads in a form MHM2 can read
+ *
+ * MHM2 (at least the mhm2_staging 2.0.1 code) can't read gzipped fastq, finds mates by a "/1" "/2" name suffix (or an Illumina
+ * "1:N:..." comment) and stops on a name with any other comment, and only takes separate R1/R2 files when every read is the same
+ * length. So the pairs are written interleaved into one uncompressed fastq and renamed p<n>/1, p<n>/2, and the singles are
+ * renamed s<n>. Both writers are closed before returning, so the files are complete before MHM2 opens them.
+ *
+ * @param pairedR1 R1 reads, can be gzipped (.gz), skipped if it doesn't exist
+ * @param pairedR2 R2 reads, must exist if pairedR1 does
+ * @param singles unpaired reads, can be gzipped (.gz), skipped if it doesn't exist
+ * @param outDir where to write mhm2_interleaved.fastq and mhm2_unpaired.fastq
+ * @return the files written and how many pairs and singles were written
+ */
+inline MHM2InputReads writeReadsForMHM2(const bfs::path & pairedR1,
+																				const bfs::path & pairedR2,
+																				const bfs::path & singles,
+																				const bfs::path & outDir){
+	MHM2InputReads ret;
+	auto isGz = [](const bfs::path & fnp){
+		return njh::endsWith(fnp.string(), ".gz");
+	};
+	if(bfs::exists(pairedR1)){
+		if(!bfs::exists(pairedR2)){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", found: " << pairedR1 << " but couldn't find it's mate file: " << pairedR2 << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		auto inOpts = isGz(pairedR1) ? SeqIOOptions::genPairedInGz(pairedR1, pairedR2) : SeqIOOptions::genPairedIn(pairedR1, pairedR2);
+		bfs::path interleavedFnp = njh::files::make_path(outDir, "mhm2_interleaved.fastq");
+		{
+			SeqInput reader(inOpts);
+			reader.openIn();
+			SeqOutput writer(SeqIOOptions::genFastqOut(interleavedFnp));
+			writer.openOut();
+			PairedRead pseq;
+			while(reader.readNextRead(pseq)){
+				++ret.pairs_;
+				pseq.seqBase_.name_ = njh::pasteAsStr("p", ret.pairs_, "/1");
+				pseq.mateSeqBase_.name_ = njh::pasteAsStr("p", ret.pairs_, "/2");
+				writer.write(pseq.seqBase_);
+				writer.write(pseq.mateSeqBase_);
+			}
+			writer.closeOut();
+		}
+		if(ret.pairs_ > 0){
+			ret.interleavedFnp_ = interleavedFnp;
+		}
+	}
+	if(bfs::exists(singles)){
+		auto inOpts = isGz(singles) ? SeqIOOptions::genFastqInGz(singles) : SeqIOOptions::genFastqIn(singles);
+		bfs::path unpairedFnp = njh::files::make_path(outDir, "mhm2_unpaired.fastq");
+		{
+			SeqInput reader(inOpts);
+			reader.openIn();
+			SeqOutput writer(SeqIOOptions::genFastqOut(unpairedFnp));
+			writer.openOut();
+			seqInfo seq;
+			while(reader.readNextRead(seq)){
+				++ret.singles_;
+				seq.name_ = njh::pasteAsStr("s", ret.singles_);
+				writer.write(seq);
+			}
+			writer.closeOut();
+		}
+		if(ret.singles_ > 0){
+			ret.unpairedFnp_ = unpairedFnp;
+		}
+	}
+	if(ret.interleavedFnp_.empty() && ret.unpairedFnp_.empty()){
+		std::stringstream ss;
+		ss << __PRETTY_FUNCTION__ << ", no reads found in " << pairedR1 << ", " << pairedR2 << " or " << singles << "\n";
+		throw std::runtime_error{ss.str()};
+	}
+	return ret;
+}
+
+/**@brief The options for running MHM2 that the run<X>OnPathWeaverRegions and run<X>OnUniqueKmerExtraction wrappers share
+ *
+ */
+struct MHM2RunPars{
+	bfs::path mhm2Py_ = "mhm2.py";
+	uint32_t procs_ = 1;
+	std::string sharedHeap_;
+	std::string extraOptions_;
+	bfs::path outDir_ = "mhm2Out";
+
+	/**@brief the mhm2.py command, run from the directory holding the reads
+	 *
+	 * --min-ctg-print-len is set to minFinalLength because MHM2's default of 500 drops every contig shorter than that, which is
+	 * nearly all of them for amplicon sized regions. --checkpoint=false stops MHM2 writing every k-mer round's contigs.
+	 *
+	 * @param reads the reads written by writeReadsForMHM2(), must be in the directory the command is run from
+	 * @param minFinalLength passed as --min-ctg-print-len
+	 * @param logName file name for MHM2's stdout and stderr
+	 * @return the command
+	 */
+	[[nodiscard]] std::string genCmd(const MHM2InputReads & reads, uint32_t minFinalLength, const std::string & logName) const {
+		std::stringstream cmd;
+		cmd << mhm2Py_.string() << " --procs " << procs_;
+		if(!sharedHeap_.empty()){
+			cmd << " --shared-heap " << sharedHeap_;
+		}
+		if(!reads.interleavedFnp_.empty()){
+			cmd << " -r " << reads.interleavedFnp_.filename().string();
+		}
+		if(!reads.unpairedFnp_.empty()){
+			cmd << " -u " << reads.unpairedFnp_.filename().string();
+		}
+		cmd << " --min-ctg-print-len " << minFinalLength
+				<< " --checkpoint=false"
+				<< " " << extraOptions_
+				<< " -o " << outDir_.string()
+				<< " > " << logName << " 2>&1";
+		return cmd.str();
+	}
+
+	/**@brief make mhm2Py_ absolute if it's a path rather than a program name, since the command is run after a cd */
+	void normalizeProgramPath(){
+		if(std::string::npos != mhm2Py_.string().find('/')){
+			mhm2Py_ = njh::files::normalize(mhm2Py_);
+		}
+	}
+
+	void requirePrograms() const {
+		njh::sys::requireExternalProgramThrow(mhm2Py_.string());
+		njh::sys::requireExternalProgramThrow("upcxx-run");
+	}
+};
+
 struct MIRAAssembleNameInfo{
 
 //	DefaultAssembleNameInfo(const std::string & fullname):fullname_(fullname){

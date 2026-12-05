@@ -3347,4 +3347,197 @@ int programWrappersAssembleOnPathWeaverRunner::runVelvetOptimizerAndMetaVelvetOn
 }
 
 
+
+/**@brief Run MetaHipMer2 (MHM2) on one region's unique k-mer extracted reads (follows runMegahitOnUniqueKmerExtraction)
+ *
+ * --numThreads is the number of MHM2 processes (mhm2.py --procs) and --extraProgramOptions is passed on to mhm2.py
+ */
+int programWrappersAssembleOnPathWeaverRunner::runMHM2OnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+
+	MHM2RunPars mhm2Pars;
+	seqSetUp setUp(inputCommands);
+	setUp.processDebug();
+	setUp.processVerbose();
+	setUp.description_ = "Run MetaHipMer2 (MHM2, mhm2.py) on one region's unique k-mer extracted reads";
+	OtherAssemblersUtilityForUniqueKmerExtraction::InputPars inPars;
+	inPars.programName_ = "mhm2";
+	inPars.setPars(setUp);
+	setUp.setOption(mhm2Pars.mhm2Py_, "--mhm2Py", "mhm2.py to run, a name in PATH or a path to it, needs upcxx-run in PATH");
+	setUp.setOption(mhm2Pars.sharedHeap_, "--mhm2SharedHeap", "UPC++ shared heap per process (mhm2.py --shared-heap, e.g. 256MB or 2%), default is mhm2.py's 10% of memory");
+	setUp.setOption(mhm2Pars.outDir_, "--mhm2OutDir", "MHM2 Out Directory name, will be relative to the region's directory");
+
+	setUp.finishSetUp(std::cout);
+	setUp.startARunLog(setUp.pars_.directoryName_);
+	mhm2Pars.procs_ = inPars.numThreads_;
+	mhm2Pars.extraOptions_ = inPars.extraProgramOptions_;
+	mhm2Pars.normalizeProgramPath();
+	mhm2Pars.requirePrograms();
+	OtherAssemblersUtilityForUniqueKmerExtraction utility(inPars);
+
+	auto outputAboveCutOffSeqOpts = SeqIOOptions::genFastaOut(utility.outputAboveCutOffFnp_);
+	SeqOutput outputAboveCutOffWriter(outputAboveCutOffSeqOpts);
+	outputAboveCutOffWriter.openOut();
+
+	std::string exceptionMess;
+
+	auto regionOutputDir = njh::files::make_path(setUp.pars_.directoryName_, utility.inputPars_.regionUid_, utility.inputPars_.sample_);
+	njh::files::makeDirP(njh::files::MkdirPar{regionOutputDir});
+
+	try {
+		if(!exists(utility.pairedR1Fnp_) && !exists(utility.singlesFnp_)){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", couldn't find " << utility.pairedR1Fnp_ << " or " << utility.singlesFnp_ << ", need to have at least one of them" << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		auto mhm2Reads = writeReadsForMHM2(utility.pairedR1Fnp_, utility.pairedR2Fnp_, utility.singlesFnp_, regionOutputDir);
+		std::stringstream mhm2CmdStream;
+		mhm2CmdStream << "cd " << regionOutputDir << " && "
+									<< mhm2Pars.genCmd(mhm2Reads, utility.inputPars_.minFinalLength_, njh::pasteAsStr("mhm2RunLog_", njh::getCurrentDate(), ".txt"));
+		auto mhm2FullOutputDir = njh::files::make_path(regionOutputDir, mhm2Pars.outDir_);
+
+		auto mhm2RunOutput = njh::sys::run({mhm2CmdStream.str()});
+
+		BioCmdsUtils::checkRunOutThrow(mhm2RunOutput, __PRETTY_FUNCTION__);
+
+		OutOptions mhm2RunOutputLogOpts(njh::files::make_path(mhm2FullOutputDir, "mhm2RunOutput.json"));
+		OutputStream mhm2RunOutputLogOut(mhm2RunOutputLogOpts);
+		mhm2RunOutputLogOut << njh::json::toJson(mhm2RunOutput) << std::endl;
+
+		auto contigsFnp = njh::files::make_path(mhm2FullOutputDir, "final_assembly.fasta");
+
+		auto contigsSeqIoOpts = SeqIOOptions::genFastaIn(contigsFnp);
+		contigsSeqIoOpts.lowerCaseBases_ = "upper";
+		SeqInput contigsReader(contigsSeqIoOpts);
+		auto contigsSeqs = contigsReader.readAllReads<seqInfo>();
+		std::vector<std::shared_ptr<seqWithKmerInfo>> contigsKmerReads;
+		contigsKmerReads.reserve(contigsSeqs.size());
+		for (const auto & seq : contigsSeqs) {
+			contigsKmerReads.emplace_back(std::make_shared<seqWithKmerInfo>(seq));
+		}
+		allSetKmers(contigsKmerReads, utility.inputPars_.reOrientingKmerLength_, true);
+		RefSeqsWithKmers refSeqs(utility.refFnp_, utility.inputPars_.reOrientingKmerLength_);
+		readVec::reorientSeqs(contigsKmerReads, refSeqs.refKmerReads_);
+		//sort by sequence length;
+		njh::sort(contigsKmerReads, [](const std::shared_ptr<seqWithKmerInfo> & seq1, const std::shared_ptr<seqWithKmerInfo> & seq2){
+			return len(seq1->seqBase_) > len(seq2->seqBase_);
+		});
+
+		OutOptions contigInfoOpts(njh::files::make_path(mhm2FullOutputDir, "contigs_outputInfo.tab.txt"));
+		OutputStream contigInfoOut(contigInfoOpts);
+		contigInfoOut << "name\tlength\tcoverage" << std::endl;
+
+		for(const auto & contigsKmerRead : contigsKmerReads){
+			auto assembleInfo = MHM2AssembleNameInfo(contigsKmerRead->seqBase_.name_);
+			contigInfoOut << contigsKmerRead->seqBase_.name_
+										<< "\t" << len(contigsKmerRead->seqBase_)
+										<< "\t" << assembleInfo.coverage_ << std::endl;
+		}
+		auto reOrientedContigsFnp = njh::files::make_path(mhm2FullOutputDir, "reOriented_contigs.fasta");
+		std::vector<std::shared_ptr<seqWithKmerInfo>> finalSeqs = trimToFinalSeqs(contigsKmerReads, refSeqs);
+		std::unordered_map<std::string, uint32_t> finalSeqCounts;
+		for(const auto & seq : finalSeqs){
+			++finalSeqCounts[seq->seqBase_.name_];
+		}
+
+		double totalCoverage = 0;
+		for(auto & seq : finalSeqs){
+			auto assembleInfo = MHM2AssembleNameInfo(seq->seqBase_.name_);
+			totalCoverage += assembleInfo.coverage_;
+		}
+		for(auto & seq : contigsKmerReads){
+			auto assembleInfo = MHM2AssembleNameInfo(seq->seqBase_.name_);
+			MetaDataInName seqMeta;
+			seqMeta.addMeta("length", len(seq->seqBase_));
+			seqMeta.addMeta("estimatedPerBaseCoverage", assembleInfo.coverage_);
+			seqMeta.addMeta("regionUID", utility.inputPars_.regionUid_);
+			seqMeta.addMeta("sample", utility.inputPars_.sample_);
+			seqMeta.resetMetaInName(seq->seqBase_.name_);
+			seq->seqBase_.cnt_ = (assembleInfo.coverage_/totalCoverage) * (utility.totalCount());
+			seq->seqBase_.name_ += njh::pasteAsStr("_t", seq->seqBase_.cnt_);
+		}
+		SeqOutput::write(contigsKmerReads, SeqIOOptions::genFastaOut(reOrientedContigsFnp));
+		SeqOutput::write(contigsKmerReads, SeqIOOptions::genFastaOut(utility.outputFnp_));
+
+		std::unordered_map<std::string, uint32_t> finalSeqCountsWritten;
+
+		for(auto & seq : finalSeqs){
+			auto assembleInfo = MHM2AssembleNameInfo(seq->seqBase_.name_);
+			MetaDataInName seqMeta;
+			seqMeta.addMeta("trimmedLength", len(seq->seqBase_));
+			seqMeta.addMeta("estimatedPerBaseCoverage", assembleInfo.coverage_);
+			seqMeta.addMeta("trimStatus", seq->seqBase_.on_);
+			seqMeta.addMeta("regionUID", utility.inputPars_.regionUid_);
+			seqMeta.addMeta("sample", utility.inputPars_.sample_);
+			if(finalSeqCounts[seq->seqBase_.name_] > 1){
+				seqMeta.addMeta("seqTrimmedCount", finalSeqCountsWritten[seq->seqBase_.name_]);
+				++finalSeqCountsWritten[seq->seqBase_.name_];
+			}
+			seqMeta.resetMetaInName(seq->seqBase_.name_);
+			seq->seqBase_.cnt_ = (assembleInfo.coverage_/totalCoverage) * (utility.totalCount());
+			seq->seqBase_.name_ += njh::pasteAsStr("_t", seq->seqBase_.cnt_);
+		}
+
+		OutOptions trimmedContigInfoOpts(njh::files::make_path(mhm2FullOutputDir, "trimmed_reOriented_contigs_outputInfo.tab.txt"));
+		OutputStream trimmedContigInfoOut(trimmedContigInfoOpts);
+		trimmedContigInfoOut << "name\tlength\tcoverage" << std::endl;
+		auto trimmedReOrientedContigsFnp = njh::files::make_path(mhm2FullOutputDir, "trimmed_reOriented_contigs.fasta");
+		SeqOutput outputTrimmedWriter(SeqIOOptions::genFastaOut(trimmedReOrientedContigsFnp));
+		auto trimmedReOrientedContigsFnp_belowCutOff = njh::files::make_path(mhm2FullOutputDir, "trimmed_reOriented_contigs_belowCutOff.fasta");
+		SeqOutput belowCutOffOutputWriter(SeqIOOptions::genFastaOut(trimmedReOrientedContigsFnp_belowCutOff));
+
+		uint32_t aboveCutOff = 0;
+		bool allPassTrim = true;
+		for (const auto & contigsKmerRead : finalSeqs) {
+			if (len(contigsKmerRead->seqBase_) < utility.inputPars_.minFinalLength_) {
+				belowCutOffOutputWriter.openWrite(contigsKmerRead);
+				contigsKmerRead->seqBase_.on_ = false;
+			} else {
+				MetaDataInName seqMeta(contigsKmerRead->seqBase_.name_);
+				trimmedContigInfoOut << contigsKmerRead->seqBase_.name_
+														 << "\t" << len(contigsKmerRead->seqBase_)
+														 << "\t" << seqMeta.getMeta("estimatedPerBaseCoverage")
+														 << std::endl;
+				if(!contigsKmerRead->seqBase_.on_){
+					allPassTrim = false;
+				}else{
+					++aboveCutOff;
+				}
+				outputAboveCutOffWriter.openWrite(contigsKmerRead);
+				outputTrimmedWriter.openWrite(contigsKmerRead);
+			}
+		}
+		if(allPassTrim){
+			utility.regInfo_->infoCalled_ = true;
+			utility.regInfo_->uniqHaps_ = aboveCutOff;
+		}else{
+			utility.regInfo_->infoCalled_ = false;
+			utility.regInfo_->uniqHaps_ = 0;
+		}
+	} catch (std::exception & e) {
+		exceptionMess = e.what();
+		utility.regInfo_->infoCalled_ = false;
+		utility.regInfo_->uniqHaps_ = 0;
+	}
+
+	outputAboveCutOffWriter.closeOut();
+	OutputStream basicInfo(njh::files::make_path(utility.inputPars_.outputDir_, "basicInfoPerRegion.tab.txt"));
+
+	basicInfo << "name\tsuccess\tuniqHaps\treadTotal\treadTotalUsed\ttotalPairedReads";
+	basicInfo << "\tsample";
+	basicInfo << "\n";
+	basicInfo << utility.inputPars_.regionUid_;
+	basicInfo << "\t" << njh::boolToStr(utility.regInfo_->infoCalled_)
+						<< "\t" << utility.regInfo_->uniqHaps_
+						<< "\t" << utility.regInfo_->totalReads_
+						<< "\t" << utility.regInfo_->totalFinalReads_
+						<< "\t" << utility.regInfo_->totalPairedReads_
+						<< "\t" << utility.inputPars_.sample_ << std::endl;
+
+	OutputStream exceptionsOut(njh::files::make_path(utility.inputPars_.outputDir_, "exceptionsMessages.tab.txt"));
+	exceptionsOut << "regionUID\tmessage" << std::endl;
+	exceptionsOut << utility.inputPars_.regionUid_ << "\t" << exceptionMess << std::endl;
+	return 0;
+}
+
+
 } // namespace njhseq

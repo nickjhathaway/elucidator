@@ -419,6 +419,53 @@ ScreenTab readScreenTab(const bfs::path & fnp) {
 	return tabs.front();
 }
 
+/**@brief one bamSpeciesScreenExtract stats row */
+struct BamScreenStats {
+	uint64_t bamPairs{0};
+	uint64_t refLikePairs{0};
+	uint64_t organellePairs{0};
+	uint64_t screenedPairs{0};
+	double meanReadLength{0};
+};
+
+std::unordered_map<std::string, BamScreenStats> readBamScreenStats(const std::string & fnps) {
+	std::unordered_map<std::string, BamScreenStats> ret;
+	for (const auto & fnp : tokenizeString(fnps, ",")) {
+		TableReader reader(TableIOOpts::genTabFileIn(fnp, true));
+		reader.header_.checkForColumnsThrow(VecStr{"sample", "bamPairs", "refLikePairs", "organellePairs", "screenedPairs",
+				"meanReadLength"}, __PRETTY_FUNCTION__);
+		auto num = [&reader](const VecStr & row, const std::string & col) {
+			return njh::StrToNumConverter::stoToNum<double>(row[reader.header_.getColPos(col)]);
+		};
+		VecStr row;
+		while (reader.getNextRow(row)) {
+			BamScreenStats stats;
+			stats.bamPairs = static_cast<uint64_t>(num(row, "bamPairs"));
+			stats.refLikePairs = static_cast<uint64_t>(num(row, "refLikePairs"));
+			stats.organellePairs = static_cast<uint64_t>(num(row, "organellePairs"));
+			stats.screenedPairs = static_cast<uint64_t>(num(row, "screenedPairs"));
+			stats.meanReadLength = num(row, "meanReadLength");
+			ret[row[reader.header_.getColPos("sample")]] = stats;
+		}
+	}
+	return ret;
+}
+
+/**@brief "pow:0.1228:piled" -> "pow 12.28% (piled)", comma separated */
+std::string describeCalls(const VecStr & labels) {
+	VecStr described;
+	for (const auto & label : labels) {
+		const auto parts = tokenizeString(label, ":");
+		std::stringstream ss;
+		ss << parts[0] << " " << std::fixed << std::setprecision(2) << 100 * njh::StrToNumConverter::stoToNum<double>(parts[1]) << "%";
+		if (parts.size() > 2) {
+			ss << " (" << parts[2] << ")";
+		}
+		described.emplace_back(ss.str());
+	}
+	return njh::conToStr(described, ", ");
+}
+
 }  // namespace
 
 int kmerSetExpRunner::speciesKeepRegions(const njh::progutils::CmdArgs & inputCommands) {
@@ -774,6 +821,8 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 	double minBreadth = 0.6;
 	double minFrac = 0.005;
 	uint64_t confidentReads = 100;
+	std::string bamScreenStatsFnps;
+	std::string bamScreenRefSpecies = "pf";
 	bfs::path outPrefix;
 	bool overWrite = false;
 	seqSetUp setUp(inputCommands);
@@ -783,7 +832,12 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 			"genomeWideFrac = dnaFrac x min(1, breadth). The primary species has the largest dnaFrac; every other species is "
 			"absent (reads < --minReads), present (genomeWideFrac >= --minFrac; flags piled when breadth < --minBreadth, "
 			"low_reads when reads < --confidentReads), localized (breadth < --minBreadth) or trace. Writes "
-			"<prefix>_species.tsv (per sample and species) and <prefix>_calls.tsv (per sample)";
+			"<prefix>_species.tsv (per sample and species) and <prefix>_calls.tsv (per sample). "
+			"With --bamScreenStats (bamSpeciesScreenExtract), the tabs are of the pairs it wrote: its refLikePairs P weren't "
+			"screened, so P x M[ref][set] is added to each set's reads (they'd have added that as reference species pairs, "
+			"so NNLS returns P more), totalPairs becomes the BAM's pairs and breadth stays that of the screened pairs. It then "
+			"also writes <prefix>_bam_screen.tsv: reprocess is yes when the primary species isn't --bamScreenRefSpecies or "
+			"another species is present";
 	setUp.examples_.emplace_back("MASTERPROGRAM SUBPROGRAM --tabs s1.tab.txt,s2.tab.txt --matrix db/matrix.tsv "
 			"--genomeSizes db/genomeSizes.tsv --readLength 150 --outPrefix species_screen");
 	setUp.processVerbose();
@@ -798,12 +852,19 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 	setUp.setOption(minBreadth, "--minBreadth", "Below this breadth reads are piled on a few loci");
 	setUp.setOption(minFrac, "--minFrac", "Smallest genome-wide DNA share called present");
 	setUp.setOption(confidentReads, "--confidentReads", "Present with fewer reads than this is flagged low_reads");
+	setUp.setOption(bamScreenStatsFnps, "--bamScreenStats", "Comma separated bamSpeciesScreenExtract stats; every sample needs a row, whose meanReadLength is its read length unless --readLengths gives one");
+	setUp.setOption(bamScreenRefSpecies, "--bamScreenRefSpecies", "Species of the genome the BAMs are mapped to");
 	setUp.setOption(outPrefix, "--outPrefix", "Output prefix", true);
 	setUp.setOption(overWrite, "--overWrite", "Overwrite existing outputs");
 	setUp.finishSetUp(std::cout);
 
 	const auto speciesList = tokenizeString(species, ",");
 	const auto matrix = readAssignmentMatrix(matrixFnp);
+	const bool bamScreen = !bamScreenStatsFnps.empty();
+	const auto bamScreenStats = bamScreen ? readBamScreenStats(bamScreenStatsFnps) : std::unordered_map<std::string, BamScreenStats>{};
+	if (bamScreen && !njh::in(bamScreenRefSpecies, speciesList)) {
+		throwError(__PRETTY_FUNCTION__, "--bamScreenRefSpecies " + bamScreenRefSpecies + " isn't in --species " + species);
+	}
 	std::vector<double> sizes;
 	if (!genomeSizesFnp.empty()) {
 		auto sizeBySpecies = readNumberColumn(genomeSizesFnp, "species", "size");
@@ -847,15 +908,46 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 			"\tbreadthKmers\tbreadthHits\tbreadthDistinct\tbreadthExpected\tbreadth\tgenomeWideFrac\tprimary\tstatus\tflags" << "\n";
 	callsOut << "sample\ttotalPairs\tplasmodiumPairs\tplasmodiumFracOfTotal\tprimary\tprimaryDnaFrac\tcoinfected"
 			"\tpresent\tlocalized\ttrace" << "\n";
+	std::shared_ptr<OutputStream> bamScreenOut;
+	if (bamScreen) {
+		OutOptions bamScreenOpts(bfs::path(outPrefix.string() + "_bam_screen.tsv"));
+		bamScreenOpts.overWriteFile_ = overWrite;
+		bamScreenOut = std::make_shared<OutputStream>(bamScreenOpts);
+		*bamScreenOut << "sample\tbamPairs\trefLikePairs\torganellePairs\tscreenedPairs\tplasmodiumPairs\tprimary"
+				"\tprimaryShare\tshares\tpresent\tlocalized\ttrace\treprocess\treason" << "\n";
+	}
 	std::vector<ScreenTab> allTabs;
 	for (const auto & tabFnp : tokenizeString(tabs, ",")) {
 		for (auto & tab : readScreenTabs(tabFnp)) {
 			allTabs.emplace_back(std::move(tab));
 		}
 	}
-	for (const auto & tab : allTabs) {
-		const double sampleLength = njh::in(tab.sample, readLengths) ? readLengths[tab.sample] : readLength;
+	for (auto & tab : allTabs) {
+		const BamScreenStats * stats = nullptr;
+		if (bamScreen) {
+			const auto statsPos = bamScreenStats.find(tab.sample);
+			if (bamScreenStats.end() == statsPos) {
+				throwError(__PRETTY_FUNCTION__, "no --bamScreenStats row for " + tab.sample);
+			}
+			stats = &statsPos->second;
+		}
+		const double sampleLength = njh::in(tab.sample, readLengths) ? readLengths[tab.sample]
+				: (nullptr != stats ? stats->meanReadLength : readLength);
 		const auto len = matrix.nearestLength(sampleLength);
+		if (nullptr != stats) {
+			const auto & rates = matrix.rates.at(len);
+			if (!njh::in(bamScreenRefSpecies, rates)) {
+				throwError(__PRETTY_FUNCTION__, "no matrix row for " + bamScreenRefSpecies + " at read length " + estd::to_string(len));
+			}
+			const auto & refRates = rates.at(bamScreenRefSpecies);
+			for (const auto & sp : speciesList) {
+				const auto col = std::find(matrix.sets.begin(), matrix.sets.end(), sp);
+				if (matrix.sets.end() != col) {
+					tab.sets[sp].reads += static_cast<uint64_t>(std::llround(static_cast<double>(stats->refLikePairs) * refRates[col - matrix.sets.begin()]));
+				}
+			}
+			tab.totalPairs = stats->bamPairs;
+		}
 		std::vector<double> counts;
 		uint64_t plasmodiumPairs = 0;
 		for (const auto & sp : speciesList) {
@@ -890,6 +982,7 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 		VecStr present;
 		VecStr localized;
 		VecStr trace;
+		VecStr shares;
 		for (const auto & spEnum : iter::enumerate(speciesList)) {
 			const auto idx = spEnum.index;
 			const auto setPos = tab.sets.find(spEnum.element);
@@ -923,6 +1016,11 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 			} else if ("trace" == status) {
 				trace.emplace_back(label);
 			}
+			if ("absent" != status) {
+				std::stringstream share;
+				share << spEnum.element << ":" << std::fixed << std::setprecision(5) << dnaFrac;
+				shares.emplace_back(share.str());
+			}
 			speciesOut << tab.sample
 					<< "\t" << tab.totalPairs
 					<< "\t" << sampleLength
@@ -955,6 +1053,54 @@ int kmerSetExpRunner::speciesScreenCall(const njh::progutils::CmdArgs & inputCom
 				<< "\t" << listOrDot(present)
 				<< "\t" << listOrDot(localized)
 				<< "\t" << listOrDot(trace) << "\n";
+		if (nullptr != stats) {
+			const auto pct = [](double val) {
+				std::stringstream ss;
+				ss << std::fixed << std::setprecision(2) << 100 * val << "%";
+				return ss.str();
+			};
+			const auto & primarySp = speciesList[primary];
+			bool reprocess = false;
+			std::string reason;
+			if (0 == plasmodiumPairs) {
+				reason = "no Plasmodium pairs";
+			} else if (bamScreenRefSpecies != primarySp) {
+				reprocess = true;
+				reason = "primary species is " + primarySp + " (" + pct(frac(corrected, primary)) + ")";
+				if (!present.empty()) {
+					reason += "; also present: " + describeCalls(present);
+				}
+			} else if (!present.empty()) {
+				reprocess = true;
+				reason = "present: " + describeCalls(present);
+			} else {
+				reason = njh::strToUpperRet(bamScreenRefSpecies.substr(0, 1)) + bamScreenRefSpecies.substr(1) + " only";
+				VecStr minor;
+				if (!localized.empty()) {
+					minor.emplace_back("localized " + describeCalls(localized));
+				}
+				if (!trace.empty()) {
+					minor.emplace_back("trace " + describeCalls(trace));
+				}
+				if (!minor.empty()) {
+					reason += " (below the call: " + njh::conToStr(minor, "; ") + ")";
+				}
+			}
+			*bamScreenOut << tab.sample
+					<< "\t" << stats->bamPairs
+					<< "\t" << stats->refLikePairs
+					<< "\t" << stats->organellePairs
+					<< "\t" << stats->screenedPairs
+					<< "\t" << plasmodiumPairs
+					<< "\t" << (plasmodiumPairs > 0 ? primarySp : std::string("none"))
+					<< "\t" << (plasmodiumPairs > 0 ? frac(corrected, primary) : 0)
+					<< "\t" << listOrDot(shares)
+					<< "\t" << listOrDot(present)
+					<< "\t" << listOrDot(localized)
+					<< "\t" << listOrDot(trace)
+					<< "\t" << (reprocess ? "yes" : "no")
+					<< "\t" << reason << "\n";
+		}
 	}
 	return 0;
 }
