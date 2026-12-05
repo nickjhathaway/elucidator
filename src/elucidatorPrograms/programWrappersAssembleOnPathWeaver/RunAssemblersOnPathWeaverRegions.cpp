@@ -653,8 +653,11 @@ public:
 	}
 
 	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		//An OpenMP build of velvet (e.g. bioconda's) starts one thread per core unless OMP_NUM_THREADS is set, and
+		//VelvetOptimiser runs -t velvet jobs at once on top of that, so each job is held to 1 thread and -t alone
+		//decides how many cores VelvetOptimiser uses
 		std::stringstream preCovCutOff;
-		preCovCutOff << "cd " << input.workDir_ << " && " << velvetOptimiserCmd_ << " -f '";
+		preCovCutOff << "cd " << input.workDir_ << " && export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 && " << velvetOptimiserCmd_ << " -f '";
 		if(input.reads_.hasPairs()){
 			preCovCutOff << " -fastq -shortPaired -separate " << fname(input.reads_.pairedR1_) << " " << fname(input.reads_.pairedR2_) << " ";
 		}
@@ -730,6 +733,7 @@ public:
 			auto mvLog = njh::files::make_path(input.workDir_, "MetaVelvetRunLog.txt");
 			std::stringstream cmd;
 			cmd << "cd " << input.workDir_
+					<< " && export OMP_NUM_THREADS=" << numThreads_ << " OMP_THREAD_LIMIT=" << numThreads_
 					<< " && velveth " << velvetOutputDir << " " << velvethArgs.substr(velvethArgs.find(' '))
 					<< " && velvetg " << velvetOutputDir << " " << velvetgArgs.substr(velvetgArgs.find(' '))
 					<< " && meta-velvetg " << velvetOutputDir
