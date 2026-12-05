@@ -92,6 +92,8 @@ struct AssemblerRegionInput {
 	std::string sample_;
 	bfs::path workDir_;       //!< the region's working directory, holds the reads; the assembler should write in here, it's deleted afterwards
 	RawRegionReads reads_;
+	bfs::path refFnp_;          //!< fasta of the region's reference sequence(s), what contigs are trimmed to
+	bfs::path expandedRefFnp_;  //!< the same expanded by --expandRegionBy on each side (the span the reads were taken from), for reference-guided tools
 	uint32_t minRegionLen_{0};    //!< length of the shortest (unexpanded) region with this UID
 	uint32_t minFinalLength_{0};  //!< contigs shorter than this after trimming are dropped
 };
@@ -108,6 +110,10 @@ struct AssembledContigs {
 	std::vector<double> coverage_;
 	std::vector<double> readCounts_;
 	double minCoverage_{0};  //!< contigs with a coverage below this are dropped like short contigs (Velvet's --coverageCutOff)
+	/**@brief when contigs trim to the same sequence, add up their coverage instead of keeping only the longest
+	 * contig's. For assemblers whose contigs are copies of each other (PenguiN writes one per seed read), so the
+	 * number of copies is the abundance. Off by default: other assemblers' overlapping contigs cover the same reads. */
+	bool sumDuplicateCoverage_{false};
 	std::string error_;      //!< non-empty when this output failed for the region, the region is then marked as failed
 };
 

@@ -35,6 +35,11 @@ class programWrappersAssembleOnPathWeaverRunner : public njh::progutils::Program
 	static int runMIRAOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 	static int runFermiLiteOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 	static int runMHM2OnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runSkesaOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runSauteOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runHaploflowOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runCliqueSNVOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
+	static int runPenguinOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands);
 
 
 	static int runUnicyclerOnPathWeaverRegionsAndUnmapped(const njh::progutils::CmdArgs & inputCommands);

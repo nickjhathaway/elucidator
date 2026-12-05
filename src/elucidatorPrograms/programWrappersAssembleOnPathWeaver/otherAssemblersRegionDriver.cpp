@@ -387,6 +387,8 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	aligner alignerObj(maxLen, gapScoringParameters(5,1,0,0,0,0), substituteMatrix(2,-2), false);
 	std::vector<std::shared_ptr<seqWithKmerInfo>> finalSeqs;
 	std::unordered_map<std::string, uint32_t> finalSeqCounts;
+	//with sumDuplicateCoverage_, the coverage of the contigs that trimmed to a kept sequence, added to the kept one's
+	std::unordered_map<const seqWithKmerInfo *, double> duplicateCoverage;
 	for(const auto & seq : contigsKmerReads){
 		auto trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
 		for(auto & trimmedSeq : trimmed){
@@ -394,6 +396,9 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 			for(const auto & finalSeq : finalSeqs){
 				if(finalSeq->seqBase_.seq_ == trimmedSeq.seq_){
 					found = true;
+					if(assembled.sumDuplicateCoverage_){
+						duplicateCoverage[finalSeq.get()] += coverageFor(contigIndex(trimmedSeq.name_));
+					}
 					break;
 				}
 			}
@@ -405,14 +410,19 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	}
 
 	const double totalReads = input.reads_.totalReads();
+	//a kept sequence's coverage, plus its duplicates' with sumDuplicateCoverage_
+	auto finalCoverage = [&](const std::shared_ptr<seqWithKmerInfo> & seq) -> double {
+		auto dup = duplicateCoverage.find(seq.get());
+		return coverageFor(contigIndex(seq->seqBase_.name_)) + (duplicateCoverage.end() == dup ? 0 : dup->second);
+	};
 	double totalCoverage = 0;
 	for(const auto & seq : finalSeqs){
-		totalCoverage += coverageFor(contigIndex(seq->seqBase_.name_));
+		totalCoverage += finalCoverage(seq);
 	}
 	std::unordered_map<std::string, uint32_t> finalSeqCountsWritten;
 	for(auto & seq : finalSeqs){
 		const auto pos = contigIndex(seq->seqBase_.name_);
-		const double coverage = coverageFor(pos);
+		const double coverage = finalCoverage(seq);
 		ContigInfoRow row;
 		row.contig_ = seq->seqBase_.name_;
 		row.assemblerName_ = assemblerNames[pos];
@@ -580,6 +590,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 
 	std::unordered_map<std::string, RawRegionReads> readsByUid;
 	std::mutex readsByUidMut;
+	//chromosome lengths, to keep the expanded reference within its chromosome
+	const auto chromLens = TwoBit::TwoBitFile(twoBitFnp).getSeqLens();
 
 	std::function<void()> runOnRegions = [&](){
 		BamReader bReader;
@@ -621,6 +633,22 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 					readVec::handelLowerCaseBases(refs, "upper");
 					SeqOutput::write(refs, SeqIOOptions::genFastaOut(refFnp));
 				}
+				//and expanded by --expandRegionBy, the span the reads came from, for reference-guided tools (SAUTE, CliqueSNV)
+				auto expandedRefFnp = njh::files::make_path(workDir, "allRefsExpanded.fasta");
+				{
+					std::vector<seqInfo> refs;
+					for(const auto & region : regions){
+						auto expanded = region;
+						expanded.start_ = region.start_ > readPars.expandRegionBy_ ? region.start_ - readPars.expandRegionBy_ : 0;
+						expanded.end_ = std::min<size_t>(region.end_ + readPars.expandRegionBy_, njh::mapAt(chromLens, region.chrom_));
+						refs.emplace_back(expanded.extractSeq(tReader));
+						refs.back().name_ = region.createUidFromCoordsStrand();
+					}
+					readVec::handelLowerCaseBases(refs, "upper");
+					SeqOutput::write(refs, SeqIOOptions::genFastaOut(expandedRefFnp));
+				}
+				input.refFnp_ = refFnp;
+				input.expandedRefFnp_ = expandedRefFnp;
 				RefSeqsWithKmers refSeqs(refFnp, reOrientingKmerLength);
 
 				auto assembled = adapter.run(input);

@@ -39,6 +39,11 @@ programWrappersAssembleOnPathWeaverRunner::programWrappersAssembleOnPathWeaverRu
 					 addFunc("runMIRAOnPathWeaverRegions", runMIRAOnPathWeaverRegions, false),
 					 addFunc("runFermiLiteOnPathWeaverRegions", runFermiLiteOnPathWeaverRegions, false),
 					 addFunc("runMHM2OnPathWeaverRegions", runMHM2OnPathWeaverRegions, false),
+					 addFunc("runSkesaOnPathWeaverRegions", runSkesaOnPathWeaverRegions, false),
+					 addFunc("runSauteOnPathWeaverRegions", runSauteOnPathWeaverRegions, false),
+					 addFunc("runHaploflowOnPathWeaverRegions", runHaploflowOnPathWeaverRegions, false),
+					 addFunc("runCliqueSNVOnPathWeaverRegions", runCliqueSNVOnPathWeaverRegions, false),
+					 addFunc("runPenguinOnPathWeaverRegions", runPenguinOnPathWeaverRegions, false),
 
 					 addFunc("runSpadesOnPathWeaverRegionsAndUnmapped", runSpadesOnPathWeaverRegionsAndUnmapped, false),
 					 addFunc("runUnicyclerOnPathWeaverRegionsAndUnmapped", runUnicyclerOnPathWeaverRegionsAndUnmapped, false),

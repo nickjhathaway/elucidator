@@ -654,10 +654,11 @@ public:
 
 	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
 		//An OpenMP build of velvet (e.g. bioconda's) starts one thread per core unless OMP_NUM_THREADS is set, and
-		//VelvetOptimiser runs -t velvet jobs at once on top of that, so each job is held to 1 thread and -t alone
-		//decides how many cores VelvetOptimiser uses
+		//VelvetOptimiser runs -t velvet jobs at once on top of that, so each job is held to OMP_NUM_THREADS=1 and -t
+		//alone decides how many cores VelvetOptimiser uses. Velvet runs OMP_NUM_THREADS + 1 threads, so
+		//OMP_THREAD_LIMIT must not be set to 1: velveth then hangs forever
 		std::stringstream preCovCutOff;
-		preCovCutOff << "cd " << input.workDir_ << " && export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 && " << velvetOptimiserCmd_ << " -f '";
+		preCovCutOff << "cd " << input.workDir_ << " && export OMP_NUM_THREADS=1 && " << velvetOptimiserCmd_ << " -f '";
 		if(input.reads_.hasPairs()){
 			preCovCutOff << " -fastq -shortPaired -separate " << fname(input.reads_.pairedR1_) << " " << fname(input.reads_.pairedR2_) << " ";
 		}
@@ -733,7 +734,7 @@ public:
 			auto mvLog = njh::files::make_path(input.workDir_, "MetaVelvetRunLog.txt");
 			std::stringstream cmd;
 			cmd << "cd " << input.workDir_
-					<< " && export OMP_NUM_THREADS=" << numThreads_ << " OMP_THREAD_LIMIT=" << numThreads_
+					<< " && export OMP_NUM_THREADS=" << numThreads_
 					<< " && velveth " << velvetOutputDir << " " << velvethArgs.substr(velvethArgs.find(' '))
 					<< " && velvetg " << velvetOutputDir << " " << velvetgArgs.substr(velvetgArgs.find(' '))
 					<< " && meta-velvetg " << velvetOutputDir
@@ -795,7 +796,357 @@ public:
 	}
 };
 
+/**@brief The minimum contig length to ask an assembler for when none was given: the region's length (or --minFinalLength
+ * if longer), since a shorter contig can't span the region. Tools whose own default is 200-500 would drop amplicon contigs.
+ */
+uint32_t defaultMinContigLen(uint32_t given, const AssemblerRegionInput & input){
+	return given > 0 ? given : std::max(input.minFinalLength_, input.minRegionLen_);
+}
+
+/**@brief SKESA (NCBI), contigs headers like "Contig_1_123.575" (the last field is the average k-mer count)
+ *
+ * --vector_percent is set to 1 (off) by default: SKESA drops any 19-mer found in more than 5% of the reads as adapter or
+ * vector, and in one targeted region's reads most k-mers are in far more than 5% of them.
+ */
+class SkesaAdapter : public OtherAssemblerAdapter {
+public:
+	uint32_t numThreads_{1};
+	uint32_t minContig_{0};
+	double vectorPercent_{1};
+	std::string extraOptions_;
+
+	[[nodiscard]] std::string name() const override { return "SKESA"; }
+	void setOptions(seqSetUp & setUp) override {
+		setUp.setOption(numThreads_, "--skesaNumThreads", "skesa --cores");
+		setUp.setOption(minContig_, "--skesaMinContig", "skesa --min_contig; 0 (default) uses the region's length (or --minFinalLength if longer), skesa's own default of 200 drops amplicon contigs");
+		setUp.setOption(vectorPercent_, "--skesaVectorPercent", "skesa --vector_percent; 1 (default) turns the vector filter off, which otherwise removes most k-mers of a targeted region");
+		setUp.setOption(extraOptions_, "--extraSkesaOptions", "extra skesa options");
+	}
+	void requirePrograms() const override {
+		njh::sys::requireExternalProgramThrow("skesa");
+	}
+	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		std::stringstream cmd;
+		cmd << "cd " << input.workDir_ << " && skesa ";
+		if(input.reads_.hasPairs()){
+			cmd << " --reads " << fname(input.reads_.pairedR1_) << "," << fname(input.reads_.pairedR2_);
+		}
+		if(input.reads_.hasSingles()){
+			cmd << " --reads " << fname(input.reads_.singlesFnp_);
+		}
+		auto log = logName("skesa");
+		cmd << " --cores " << numThreads_
+				<< " --min_contig " << defaultMinContigLen(minContig_, input)
+				<< " --vector_percent " << vectorPercent_
+				<< " " << extraOptions_
+				<< " --contigs_out skesaContigs.fasta > " << log << " 2>&1";
+		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
+		AssembledContigs ret;
+		ret.contigs_ = readContigs(njh::files::make_path(input.workDir_, "skesaContigs.fasta"));
+		ret.coverage_ = coverageFromNames(ret.contigs_, [](const std::string & name){
+			auto toks = tokenizeString(name, "_");
+			return njh::StrToNumConverter::stoToNum<double>(toks.back());
+		});
+		return {ret};
+	}
+};
+
+/**@brief SAUTE (NCBI's targeted assembler in the skesa package), run against the region's expanded reference
+ *
+ * Every path through SAUTE's graph is output (--all_variants), headers like "<target>:1:2:95209 3 1 6 2": the graph,
+ * the variant's number, the sum of its segments' k-mer counts, then the segments it goes through. A variant's coverage
+ * is its weakest segment's count per base (KC / length from the GFA), so a variant only as common as its rarest bubble.
+ */
+class SauteAdapter : public OtherAssemblerAdapter {
+public:
+	uint32_t numThreads_{1};
+	double vectorPercent_{1};
+	uint32_t maxVariants_{1000};
+	std::string extraOptions_;
+
+	[[nodiscard]] std::string name() const override { return "SAUTE"; }
+	void setOptions(seqSetUp & setUp) override {
+		setUp.setOption(numThreads_, "--sauteNumThreads", "saute --cores");
+		setUp.setOption(vectorPercent_, "--sauteVectorPercent", "saute --vector_percent; 1 (default) turns the vector filter off, which otherwise removes most k-mers of a targeted region");
+		setUp.setOption(maxVariants_, "--sauteMaxVariants", "saute --max_variants, the most variant paths written per target");
+		setUp.setOption(extraOptions_, "--extraSauteOptions", "extra saute options");
+	}
+	void requirePrograms() const override {
+		njh::sys::requireExternalProgramThrow("saute");
+	}
+	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		std::stringstream cmd;
+		cmd << "cd " << input.workDir_ << " && saute ";
+		if(input.reads_.hasPairs()){
+			cmd << " --reads " << fname(input.reads_.pairedR1_) << "," << fname(input.reads_.pairedR2_);
+		}
+		if(input.reads_.hasSingles()){
+			cmd << " --reads " << fname(input.reads_.singlesFnp_);
+		}
+		auto log = logName("saute");
+		cmd << " --targets " << fname(input.expandedRefFnp_)
+				<< " --cores " << numThreads_
+				<< " --vector_percent " << vectorPercent_
+				<< " --max_variants " << maxVariants_
+				<< " " << extraOptions_
+				<< " --gfa saute.gfa --all_variants sauteAllVariants.fasta > " << log << " 2>&1";
+		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
+
+		//per base k-mer count of each graph segment
+		std::unordered_map<std::string, double> segmentCoverage;
+		{
+			InputStream gfaIn(InOptions(njh::files::make_path(input.workDir_, "saute.gfa")));
+			std::string line;
+			while(njh::files::crossPlatGetline(gfaIn, line)){
+				if(!njh::beginsWith(line, "S\t")){
+					continue;
+				}
+				auto toks = tokenizeString(line, "\t");
+				if(toks.size() < 4 || toks[2].empty()){
+					continue;
+				}
+				for(uint32_t pos = 3; pos < toks.size(); ++pos){
+					if(njh::beginsWith(toks[pos], "KC:i:")){
+						segmentCoverage[toks[1]] = njh::StrToNumConverter::stoToNum<double>(toks[pos].substr(5)) / static_cast<double>(toks[2].size());
+					}
+				}
+			}
+		}
+		AssembledContigs ret;
+		auto variantsFnp = njh::files::make_path(input.workDir_, "sauteAllVariants.fasta");
+		if(bfs::exists(variantsFnp)){
+			ret.contigs_ = readContigs(variantsFnp);
+		}
+		ret.coverage_ = coverageFromNames(ret.contigs_, [&segmentCoverage](const std::string & name){
+			//"<graph>:<variant>:<sum> seg seg ...", the graph name itself can hold colons
+			auto toks = tokenizeString(name, "whitespace");
+			auto lastColon = toks.front().rfind(':');
+			auto variantColon = std::string::npos == lastColon || 0 == lastColon ? std::string::npos : toks.front().rfind(':', lastColon - 1);
+			if(std::string::npos == variantColon || toks.size() < 2){
+				std::stringstream ss;
+				ss << "couldn't parse the SAUTE variant header " << name << "\n";
+				throw std::runtime_error{ss.str()};
+			}
+			const auto graph = toks.front().substr(0, variantColon);
+			double coverage = std::numeric_limits<double>::max();
+			for(uint32_t pos = 1; pos < toks.size(); ++pos){
+				coverage = std::min(coverage, njh::mapAt(segmentCoverage, graph + ":" + toks[pos]));
+			}
+			return coverage;
+		});
+		return {ret};
+	}
+};
+
+/**@brief Haploflow, contigs headers like "Contig_0_flow_87.8922_cc_0" (the flow is the strain's coverage)
+ *
+ * Haploflow takes one read file, so pairs and singles are given together as unpaired reads.
+ */
+class HaploflowAdapter : public OtherAssemblerAdapter {
+public:
+	uint32_t kmerLength_{41};
+	uint32_t filter_{0};
+	std::string extraOptions_;
+
+	[[nodiscard]] std::string name() const override { return "Haploflow"; }
+	void setOptions(seqSetUp & setUp) override {
+		setUp.setOption(kmerLength_, "--haploflowKmer", "haploflow --k, odd");
+		setUp.setOption(filter_, "--haploflowFilter", "haploflow --filter (minimum contig length); 0 (default) uses the region's length (or --minFinalLength if longer), haploflow's own default of 500 drops amplicon contigs");
+		setUp.setOption(extraOptions_, "--extraHaploflowOptions", "extra haploflow options, e.g. --extraHaploflowOptions=\"--strict 1\"");
+	}
+	void requirePrograms() const override {
+		njh::sys::requireExternalProgramThrow("haploflow");
+	}
+	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		VecStr readFiles;
+		if(input.reads_.hasPairs()){
+			readFiles.emplace_back(fname(input.reads_.pairedR1_));
+			readFiles.emplace_back(fname(input.reads_.pairedR2_));
+		}
+		if(input.reads_.hasSingles()){
+			readFiles.emplace_back(fname(input.reads_.singlesFnp_));
+		}
+		auto log = logName("haploflow");
+		std::stringstream cmd;
+		cmd << "cd " << input.workDir_ << " && cat " << njh::conToStr(readFiles, " ") << " > haploflowReads.fastq"
+				<< " && haploflow --read-file haploflowReads.fastq --out haploflowOut"
+				<< " --k " << kmerLength_
+				<< " --filter " << defaultMinContigLen(filter_, input)
+				<< " --log haploflowLog.txt"
+				<< " " << extraOptions_
+				<< " > " << log << " 2>&1";
+		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
+		AssembledContigs ret;
+		auto contigsFnp = njh::files::make_path(input.workDir_, "haploflowOut", "contigs.fa");
+		if(bfs::exists(contigsFnp)){
+			ret.contigs_ = readContigs(contigsFnp);
+		}
+		ret.coverage_ = coverageFromNames(ret.contigs_, [](const std::string & name){
+			auto flowPos = name.find("_flow_");
+			if(std::string::npos == flowPos){
+				std::stringstream ss;
+				ss << "couldn't find the flow in the Haploflow contig name " << name << "\n";
+				throw std::runtime_error{ss.str()};
+			}
+			auto start = flowPos + 6;
+			auto end = name.find('_', start);
+			return njh::StrToNumConverter::stoToNum<double>(name.substr(start, std::string::npos == end ? std::string::npos : end - start));
+		});
+		return {ret};
+	}
+};
+
+/**@brief CliqueSNV (snv-illumina), reference-based haplotype reconstruction rather than assembly
+ *
+ * The region's reads are aligned to its expanded reference with minimap2 (-x sr) and CliqueSNV is run on the sorted BAM.
+ * Headers are like "0_fr_0.62" (the haplotype's frequency), which is turned into a read count with the region's reads.
+ * Deletions come out as '-' and are removed. Haplotypes are built from cliques of at least two linked SNVs, so a
+ * haplotype that differs from the consensus by a single SNV isn't reported; only the consensus is then.
+ * Only the first reference sequence is used when a region UID has more than one.
+ */
+class CliqueSNVAdapter : public OtherAssemblerAdapter {
+public:
+	uint32_t numThreads_{1};
+	double minFreq_{0.05};
+	uint32_t minCount_{10};
+	std::string cliquesnvCmd_{"cliquesnv"};
+	std::string extraOptions_;
+
+	[[nodiscard]] std::string name() const override { return "CliqueSNV"; }
+	void setOptions(seqSetUp & setUp) override {
+		setUp.setOption(numThreads_, "--cliquesnvNumThreads", "CliqueSNV -threads (and minimap2 -t)");
+		setUp.setOption(minFreq_, "--cliquesnvMinFreq", "CliqueSNV -tf, minimum haplotype frequency (CliqueSNV's default)");
+		setUp.setOption(minCount_, "--cliquesnvMinCount", "CliqueSNV -t, minimum reads supporting a linked SNV pair (CliqueSNV's default)");
+		setUp.setOption(cliquesnvCmd_, "--cliquesnvCmd", "command to run CliqueSNV, e.g. cliquesnv (bioconda) or \"java -jar clique-snv.jar\"");
+		setUp.setOption(extraOptions_, "--extraCliqueSNVOptions", "extra CliqueSNV options");
+	}
+	void requirePrograms() const override {
+		njh::sys::requireExternalProgramThrow("minimap2");
+		njh::sys::requireExternalProgramThrow("samtools");
+		njh::sys::requireExternalProgramThrow(tokenizeString(cliquesnvCmd_, "whitespace").front());
+	}
+	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		{
+			auto refs = readContigs(input.expandedRefFnp_, false);
+			SeqOutput::write(std::vector<seqInfo>{refs.front()}, SeqIOOptions::genFastaOut(njh::files::make_path(input.workDir_, "cliquesnvRef.fasta")));
+		}
+		auto log = logName("cliquesnv");
+		std::stringstream cmd;
+		cmd << "cd " << input.workDir_ << " && (";
+		bool header = true;
+		if(input.reads_.hasPairs()){
+			cmd << " minimap2 -a -x sr -t " << numThreads_ << " cliquesnvRef.fasta " << fname(input.reads_.pairedR1_) << " " << fname(input.reads_.pairedR2_) << " 2>> " << log << ";";
+			header = false;
+		}
+		if(input.reads_.hasSingles()){
+			cmd << " minimap2 -a -x sr -t " << numThreads_ << " cliquesnvRef.fasta " << fname(input.reads_.singlesFnp_) << " 2>> " << log << (header ? "" : " | grep -v '^@'") << ";";
+		}
+		cmd << " ) > cliquesnvAln.sam"
+				<< " && samtools sort -o cliquesnvAln.bam cliquesnvAln.sam 2>> " << log
+				<< " && samtools index cliquesnvAln.bam 2>> " << log
+				<< " && " << cliquesnvCmd_ << " -m snv-illumina -in cliquesnvAln.bam -outDir cliquesnvOut"
+				<< " -threads " << numThreads_
+				<< " -tf " << minFreq_
+				<< " -t " << minCount_
+				<< " " << extraOptions_
+				<< " >> " << log << " 2>&1";
+		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
+		AssembledContigs ret;
+		auto hapsFnp = njh::files::make_path(input.workDir_, "cliquesnvOut", "cliquesnvAln.fasta");
+		if(bfs::exists(hapsFnp)){
+			ret.contigs_ = readContigs(hapsFnp);
+		}
+		for(auto & hap : ret.contigs_){
+			hap.removeGaps();
+			auto frPos = hap.name_.find("_fr_");
+			if(std::string::npos == frPos){
+				std::stringstream ss;
+				ss << "couldn't find the frequency in the CliqueSNV haplotype name " << hap.name_ << "\n";
+				throw std::runtime_error{ss.str()};
+			}
+			ret.readCounts_.emplace_back(njh::StrToNumConverter::stoToNum<double>(hap.name_.substr(frPos + 4)) * input.reads_.totalReads());
+		}
+		return {ret};
+	}
+};
+
+/**@brief PenguiN (penguin nuclassemble from the plass package), headers like "0 len:336" with no coverage
+ *
+ * PenguiN extends each seed read greedily into its own contig, so it writes many copies of each haplotype (139 contigs
+ * spanning a 225bp region with 2 haplotypes in a test: 71 and 47 copies, then a tail of 1-5 copy variants). Each copy
+ * gets a coverage of 1 and copies that trim to the same sequence are added up (sumDuplicateCoverage_), so a haplotype's
+ * count follows how many copies PenguiN made of it, the only abundance PenguiN gives. Clustering the contigs to remove the redundancy (as done for viral
+ * genomes) would merge haplotypes that differ by a SNP. Pairs are given when there are any (PenguiN takes either pairs
+ * or one read file), otherwise the unpaired reads.
+ */
+class PenguinAdapter : public OtherAssemblerAdapter {
+public:
+	uint32_t numThreads_{1};
+	uint32_t minContigLen_{0};
+	std::string extraOptions_;
+
+	[[nodiscard]] std::string name() const override { return "PenguiN"; }
+	void setOptions(seqSetUp & setUp) override {
+		setUp.setOption(numThreads_, "--penguinNumThreads", "penguin --threads (penguin's own default is every core)");
+		setUp.setOption(minContigLen_, "--penguinMinContigLen", "penguin --min-contig-len; 0 (default) uses the region's length (or --minFinalLength if longer), penguin's own default of 1000 drops amplicon contigs");
+		setUp.setOption(extraOptions_, "--extraPenguinOptions", "extra penguin nuclassemble options");
+	}
+	void requirePrograms() const override {
+		njh::sys::requireExternalProgramThrow("penguin");
+	}
+	[[nodiscard]] std::vector<AssembledContigs> run(const AssemblerRegionInput & input) const override {
+		auto log = logName("penguin");
+		std::stringstream cmd;
+		cmd << "cd " << input.workDir_ << " && penguin nuclassemble ";
+		if(input.reads_.hasPairs()){
+			cmd << fname(input.reads_.pairedR1_) << " " << fname(input.reads_.pairedR2_);
+		}else{
+			cmd << fname(input.reads_.singlesFnp_);
+		}
+		cmd << " penguinContigs.fasta penguinTmp"
+				<< " --threads " << numThreads_
+				<< " --min-contig-len " << defaultMinContigLen(minContigLen_, input)
+				<< " " << extraOptions_
+				<< " > " << log << " 2>&1";
+		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
+		AssembledContigs ret;
+		auto contigsFnp = njh::files::make_path(input.workDir_, "penguinContigs.fasta");
+		if(bfs::exists(contigsFnp)){
+			ret.contigs_ = readContigs(contigsFnp, false);
+		}
+		//each copy counts once, and copies that trim to the same sequence are added up
+		ret.coverage_ = std::vector<double>(ret.contigs_.size(), 1.0);
+		ret.sumDuplicateCoverage_ = true;
+		return {ret};
+	}
+};
+
 } // namespace
+
+int programWrappersAssembleOnPathWeaverRunner::runSkesaOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
+	SkesaAdapter adapter;
+	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
+
+int programWrappersAssembleOnPathWeaverRunner::runSauteOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
+	SauteAdapter adapter;
+	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
+
+int programWrappersAssembleOnPathWeaverRunner::runHaploflowOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
+	HaploflowAdapter adapter;
+	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
+
+int programWrappersAssembleOnPathWeaverRunner::runCliqueSNVOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
+	CliqueSNVAdapter adapter;
+	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
+
+int programWrappersAssembleOnPathWeaverRunner::runPenguinOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
+	PenguinAdapter adapter;
+	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
 
 int programWrappersAssembleOnPathWeaverRunner::runMegahitOnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
 	MegahitAdapter adapter;
