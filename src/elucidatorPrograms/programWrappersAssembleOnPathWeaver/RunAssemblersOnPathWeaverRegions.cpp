@@ -195,11 +195,34 @@ public:
 	}
 };
 
-/**@brief fermi-lite (fml-asm), all reads given as one single end fastq, contigs are a fastq on stdout */
+/**@brief fermi-lite (fml-asm), all reads given as one single end fastq, contigs are a fastq on stdout
+ *
+ * A region where every read is shorter than fml-asm's min overlap length (-l, default 33) is failed without running
+ * fml-asm: such reads can't overlap so there's nothing to assemble, and with more than one thread fml-asm hangs on
+ * them forever, asleep (seen on 2 x 32bp reads, PfSMARRTer Pf3D7_13_v3-2545091-2545258 in 2S1-2C5-xxx10).
+ */
 class FermiLiteAdapter : public OtherAssemblerAdapter {
 public:
 	uint32_t numThreads_{1};
 	std::string extraOptions_;
+
+	/**@brief fml-asm's min overlap length, -l in --extraFermiLiteOptions (as "-l 40" or "-l40") or its default of 33 */
+	[[nodiscard]] uint32_t minOverlap() const {
+		uint32_t ret = 33;
+		auto toks = tokenizeString(extraOptions_, "whitespace");
+		for(uint32_t pos = 0; pos < toks.size(); ++pos){
+			std::string val;
+			if("-l" == toks[pos] && pos + 1 < toks.size()){
+				val = toks[pos + 1];
+			}else if(njh::beginsWith(toks[pos], "-l") && toks[pos].size() > 2){
+				val = toks[pos].substr(2);
+			}
+			if(!val.empty() && std::all_of(val.begin(), val.end(), ::isdigit)){
+				ret = njh::StrToNumConverter::stoToNum<uint32_t>(val);
+			}
+		}
+		return ret;
+	}
 
 	[[nodiscard]] std::string name() const override { return "FermiLite"; }
 	void setOptions(seqSetUp & setUp) override {
@@ -220,6 +243,22 @@ public:
 		}
 		auto inputFnp = njh::files::make_path(input.workDir_, "fermiLiteInput.fastq");
 		concatenateFiles(files, OutOptions(inputFnp));
+		{
+			const uint32_t minOverlapLen = minOverlap();
+			size_t longestRead = 0;
+			SeqInput reader(SeqIOOptions::genFastqIn(inputFnp));
+			reader.openIn();
+			seqInfo seq;
+			while(reader.readNextRead(seq)){
+				longestRead = std::max(longestRead, len(seq));
+			}
+			if(longestRead < minOverlapLen){
+				AssembledContigs ret;
+				ret.error_ = njh::pasteAsStr("every read is shorter than fml-asm's min overlap length (-l ", minOverlapLen,
+						"), longest is ", longestRead, "bp, so nothing to assemble; fml-asm wasn't run (it hangs on these)");
+				return {ret};
+			}
+		}
 		auto log = logName("fermiLite");
 		std::stringstream cmd;
 		cmd << "cd " << input.workDir_ << " && fml-asm -t " << numThreads_ << " " << extraOptions_
