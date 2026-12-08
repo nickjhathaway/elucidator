@@ -292,8 +292,24 @@ struct ContigInfoRow {
 	double coverage_{0};
 	double count_{0};
 	bool trimStatus_{false};
+	double refKmerSimilarity_{0};
 	bool passedCutOffs_{false};
 };
+
+/**@brief the 7-mer similarity (kmerInfo::compareKmers) of a trimmed contig to the closest of the region's references, either strand */
+double refKmerSimilarity(const seqInfo & seq, const RefSeqsWithKmers & refSeqs){
+	const uint32_t kLen = refSeqs.refSeqsKmerInfos_.front().kLen_;
+	if(len(seq) < kLen){
+		return 0;
+	}
+	kmerInfo seqKInfo(seq.seq_, kLen, false);
+	double best = 0;
+	for(size_t refPos = 0; refPos < refSeqs.refSeqsKmerInfos_.size(); ++refPos){
+		best = std::max(best, refSeqs.refSeqsKmerInfos_[refPos].compareKmers(seqKInfo).second);
+		best = std::max(best, refSeqs.revComp_refSeqsKInfos_[refPos].compareKmers(seqKInfo).second);
+	}
+	return best;
+}
 
 struct ProcessedContigs {
 	std::vector<seqInfo> aboveCutOff_; //!< trimmed contigs that passed the length and coverage cut offs, named with their meta data and count
@@ -386,10 +402,28 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	readVec::getMaxLength(contigsKmerReads, maxLen);
 	aligner alignerObj(maxLen, gapScoringParameters(5,1,0,0,0,0), substituteMatrix(2,-2), false);
 	std::vector<std::shared_ptr<seqWithKmerInfo>> finalSeqs;
+	std::vector<double> finalSeqsRefKmerSimilarity;
 	std::unordered_map<std::string, uint32_t> finalSeqCounts;
 	for(const auto & seq : contigsKmerReads){
 		auto trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
 		for(auto & trimmedSeq : trimmed){
+			//the trim aligns every contig end to end to the reference with free end gaps, so a contig from outside the
+			//region still comes back trimmed to the region's length; drop those, they share few k-mers with the reference
+			const double similarity = refKmerSimilarity(trimmedSeq, refSeqs);
+			if(similarity < input.minRefKmerSimilarity_){
+				const auto pos = contigIndex(trimmedSeq.name_);
+				ContigInfoRow row;
+				row.contig_ = trimmedSeq.name_;
+				row.assemblerName_ = assemblerNames[pos];
+				row.length_ = len(contigs[pos]);
+				row.trimmedLength_ = len(trimmedSeq);
+				row.coverage_ = coverageFor(pos);
+				row.trimStatus_ = trimmedSeq.on_;
+				row.refKmerSimilarity_ = similarity;
+				row.passedCutOffs_ = false;
+				ret.rows_.emplace_back(row);
+				continue;
+			}
 			bool found = false;
 			for(const auto & finalSeq : finalSeqs){
 				if(finalSeq->seqBase_.seq_ == trimmedSeq.seq_){
@@ -399,6 +433,7 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 			}
 			if(!found){
 				finalSeqs.emplace_back(std::make_shared<seqWithKmerInfo>(trimmedSeq, 7, false));
+				finalSeqsRefKmerSimilarity.emplace_back(similarity);
 				++finalSeqCounts[trimmedSeq.name_];
 			}
 		}
@@ -413,7 +448,8 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 		totalCoverage += finalCoverage(seq);
 	}
 	std::unordered_map<std::string, uint32_t> finalSeqCountsWritten;
-	for(auto & seq : finalSeqs){
+	for(size_t finalPos = 0; finalPos < finalSeqs.size(); ++finalPos){
+		auto & seq = finalSeqs[finalPos];
 		const auto pos = contigIndex(seq->seqBase_.name_);
 		const double coverage = finalCoverage(seq);
 		ContigInfoRow row;
@@ -423,6 +459,7 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 		row.trimmedLength_ = len(seq->seqBase_);
 		row.coverage_ = coverage;
 		row.trimStatus_ = seq->seqBase_.on_;
+		row.refKmerSimilarity_ = finalSeqsRefKmerSimilarity[finalPos];
 
 		MetaDataInName seqMeta;
 		seqMeta.addMeta("assemblerName", assemblerNames[pos]);
@@ -511,6 +548,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	RawRegionReadsPars readPars;
 	uint32_t reOrientingKmerLength = 9;
 	uint32_t minFinalLength = 40;
+	double minRefKmerSimilarity = 0.40;
 	uint32_t numThreads = 1;
 	bool keepTemporaryFiles = false;
 
@@ -528,6 +566,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	setUp.setOption(readPars.maxPerBaseCoverage_, "--maxPerBaseCoverage", "Sub-sample a region (by pair) when its per base coverage is above this, the same cap PathWeaver uses; 0 to never sub-sample");
 	setUp.setOption(readPars.subSampleSeed_, "--subSampleSeed", "Seed for picking the reads when sub-sampling");
 	setUp.setOption(minFinalLength, "--minFinalLength", "min Final Length, trimmed contigs shorter than this are dropped");
+	setUp.setOption(minRefKmerSimilarity, "--minRefKmerSimilarity", "trimmed contigs whose 7-mer similarity to the region's reference is below this are dropped, they're from outside the region; 0 keeps every contig");
 	setUp.setOption(reOrientingKmerLength, "--reOrientingKmerLength", "re-orienting K-mer Length");
 	setUp.setOption(keepTemporaryFiles, "--keepTemporaryFiles", "Keep each region's reads and assembler output, by default they're deleted once the region is done");
 	adapter.setOptions(setUp);
@@ -577,7 +616,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 		out->finalWriter_->openOut();
 		out->partialWriter_->openOut();
 		out->contigsInfo_ = std::make_unique<OutputStream>(njh::files::make_path(out->finalDir_, "contigsInfo.tab.txt"));
-		(*out->contigsInfo_) << "regionUID\tsample\tcontig\tassemblerName\tlength\ttrimmedLength\tcoverage\tcount\ttrimStatus\tpassedCutOffs" << std::endl;
+		(*out->contigsInfo_) << "regionUID\tsample\tcontig\tassemblerName\tlength\ttrimmedLength\tcoverage\tcount\ttrimStatus\trefKmerSimilarity\tpassedCutOffs" << std::endl;
 		outputs.emplace_back(std::move(out));
 	}
 
@@ -603,6 +642,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 				input.sample_ = sample;
 				input.workDir_ = workDir;
 				input.minFinalLength_ = minFinalLength;
+				input.minRefKmerSimilarity_ = minRefKmerSimilarity;
 				input.minRegionLen_ = std::numeric_limits<uint32_t>::max();
 				for(const auto & region : regions){
 					input.minRegionLen_ = std::min<uint32_t>(input.minRegionLen_, region.getLen());
@@ -676,6 +716,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 									<< "\t" << row.coverage_
 									<< "\t" << row.count_
 									<< "\t" << njh::boolToStr(row.trimStatus_)
+									<< "\t" << row.refKmerSimilarity_
 									<< "\t" << njh::boolToStr(row.passedCutOffs_) << "\n";
 						}
 					} catch (std::exception & e) {

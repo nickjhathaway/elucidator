@@ -13,8 +13,9 @@
  *      --maxPerBaseCoverage are sub-sampled (by pair) to that depth, the same cap PathWeaver uses.
  *   2) cuts the region's reference sequence from the genome to trim contigs to
  *   3) hands the reads to an OtherAssemblerAdapter, which runs one assembler and returns its contigs and coverage
- *   4) re-orients and trims the contigs to the reference, gives each a read count, and adds them to final/allFinal.fasta
- *      (region fully assembled) or partial/allPartial.fasta
+ *   4) re-orients and trims the contigs to the reference, drops trimmed contigs that share too few k-mers with the
+ *      reference (--minRefKmerSimilarity, pieces from outside the region that the trim forced onto it), gives each a read
+ *      count, and adds them to final/allFinal.fasta (region fully assembled) or partial/allPartial.fasta
  *   5) deletes the region's working directory (unless --keepTemporaryFiles), so a run leaves only the final tables
  *
  * There's nothing to keep from a PathWeaver run beforehand, the reads come from the BAM each time.
@@ -96,6 +97,7 @@ struct AssemblerRegionInput {
 	bfs::path expandedRefFnp_;  //!< the same expanded by --expandRegionBy on each side (the span the reads were taken from), for reference-guided tools
 	uint32_t minRegionLen_{0};    //!< length of the shortest (unexpanded) region with this UID
 	uint32_t minFinalLength_{0};  //!< contigs shorter than this after trimming are dropped
+	double minRefKmerSimilarity_{0.40};  //!< trimmed contigs whose 7-mer similarity to the region's reference is below this are dropped
 };
 
 /**@brief One set of contigs from an assembler for a region
