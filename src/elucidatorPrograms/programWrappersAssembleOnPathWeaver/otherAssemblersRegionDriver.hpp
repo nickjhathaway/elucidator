@@ -103,17 +103,15 @@ struct AssemblerRegionInput {
  * Coverage is used to split the region's reads between its contigs. Give one of
  *   coverage_   : a per base / k-mer coverage per contig (most assemblers), reads are split in proportion to it
  *   readCounts_ : the number of reads per contig (MIRA), used directly as the count
- *   neither     : the assembler gives no coverage (Trinity, PRICE ...), every contig gets an equal share
+ *   neither     : the assembler gives no coverage (Trinity, PRICE, PenguiN ...), every contig gets an equal share
+ *
+ * When contigs trim to the same sequence only the longest is kept, with its own coverage.
  */
 struct AssembledContigs {
 	std::vector<seqInfo> contigs_;
 	std::vector<double> coverage_;
 	std::vector<double> readCounts_;
 	double minCoverage_{0};  //!< contigs with a coverage below this are dropped like short contigs (Velvet's --coverageCutOff)
-	/**@brief when contigs trim to the same sequence, add up their coverage instead of keeping only the longest
-	 * contig's. For assemblers whose contigs are copies of each other (PenguiN writes one per seed read), so the
-	 * number of copies is the abundance. Off by default: other assemblers' overlapping contigs cover the same reads. */
-	bool sumDuplicateCoverage_{false};
 	std::string error_;      //!< non-empty when this output failed for the region, the region is then marked as failed
 };
 

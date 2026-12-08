@@ -143,7 +143,7 @@ public:
 	}
 };
 
-/**@brief Unicycler, headers like "1 length=300 depth=1.00x", retried with --no_correct if it fails */
+/**@brief Unicycler, headers like "1 length=300 depth=1.00x" */
 class UnicyclerAdapter : public OtherAssemblerAdapter {
 public:
 	uint32_t numThreads_{1};
@@ -176,14 +176,7 @@ public:
 		}
 		auto fullOutDir = njh::files::make_path(input.workDir_, outDir_);
 		auto log = logName("unicycler");
-		auto runOutput = njh::sys::run({rawCmd.str() + " > " + log + " 2>&1"});
-		if(!runOutput.success_){
-			if(bfs::exists(fullOutDir)){
-				bfs::rename(fullOutDir, njh::files::make_path(input.workDir_, "failed_" + outDir_.string()));
-			}
-			auto reLog = logName("unicyclerReRun");
-			runOutput = runAssemblerCmdThrow(rawCmd.str() + " --no_correct > " + reLog + " 2>&1", njh::files::make_path(input.workDir_, reLog), __PRETTY_FUNCTION__);
-		}
+		auto runOutput = runAssemblerCmdThrow(rawCmd.str() + " > " + log + " 2>&1", njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
 		logRunOutput(runOutput, fullOutDir, "unicycler");
 		std::regex unicyclerNamePat{R"(^(\d+) length=(\d+) depth=([0-9.]+)x.*)"};
 		AssembledContigs ret;
@@ -488,18 +481,20 @@ public:
 	}
 };
 
-/**@brief SAVAGE (from HaploConduct), gives no coverage */
+/**@brief SAVAGE (from HaploConduct), gives no coverage, pairs given with --revcomp */
 class SavageAdapter : public OtherAssemblerAdapter {
 public:
 	bfs::path haploconductPath_{"haploconduct"};
 	uint32_t numThreads_{1};
 	std::string extraOptions_;
 	bfs::path outDir_{"savageOut"};
+	uint32_t split_{0};
 
 	[[nodiscard]] std::string name() const override { return "savage"; }
 	void setOptions(seqSetUp & setUp) override {
 		setUp.setOption(haploconductPath_, "--haploconductPath", "haploconduct to run, a name in PATH or a path to it (its conda environment needs to be active)");
 		setUp.setOption(numThreads_, "--savageNumThreads", "savage Num Threads");
+		setUp.setOption(split_, "--savageSplit", "savage --split, 0 (default) to split into patches of about 750x coverage (SAVAGE: 500 < coverage/split < 1000)");
 		setUp.setOption(extraOptions_, "--extraSavageOptions", "extra Savage Options");
 		setUp.setOption(outDir_, "--savageOutDir", "savage Out Directory name, relative to each region's working directory");
 		if(std::string::npos != haploconductPath_.string().find('/')){
@@ -518,8 +513,17 @@ public:
 		if(input.reads_.hasSingles()){
 			cmd << " -s " << fname(input.reads_.singlesFnp_);
 		}
+		//the pairs are forward-reverse, --revcomp reverse complements the -p2 reads
+		if(input.reads_.hasPairs()){
+			cmd << " --revcomp ";
+		}
+		//by default, split so each patch has about 750x coverage
+		uint32_t split = split_;
+		if(0 == split){
+			split = std::max<uint32_t>(1, static_cast<uint32_t>(std::round(input.reads_.perBaseCoverage_ * input.reads_.subSampleFrac_ / 750.0)));
+		}
 		auto log = logName("savage");
-		cmd << " -t " << numThreads_ << " --split 1 " << extraOptions_ << " -o " << outDir_ << " > " << log << " 2>&1";
+		cmd << " -t " << numThreads_ << " --split " << split << " " << extraOptions_ << " -o " << outDir_ << " > " << log << " 2>&1";
 		auto runOutput = runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
 		auto fullOutDir = njh::files::make_path(input.workDir_, outDir_);
 		logRunOutput(runOutput, fullOutDir, "savage");
@@ -611,8 +615,19 @@ public:
 		if(numThreads_ > 1){
 			cmd << " -a " << numThreads_;
 		}
+		//-dbmax is set to the longest paired read
+		uint64_t maxPairedReadLen = 0;
+		for(const auto & fnp : {input.reads_.pairedR1_, input.reads_.pairedR2_}){
+			for(const auto & read : readContigs(fnp, false)){
+				maxPairedReadLen = std::max<uint64_t>(maxPairedReadLen, len(read));
+			}
+		}
+		//the amplicon size is the region's median insert size
 		cmd << " -fpp " << fname(input.reads_.pairedR1_) << " " << fname(input.reads_.pairedR2_) << " " << input.reads_.insertSizeMedian_ << " 95 "
 				<< " -nc " << numberOfCycles_;
+		if(maxPairedReadLen > 0){
+			cmd << " -dbmax " << maxPairedReadLen;
+		}
 		if(input.reads_.hasSingles()){
 			cmd << " -icf " << fname(input.reads_.singlesFnp_) << " 2 1 1 ";
 		}else{
@@ -713,7 +728,7 @@ public:
 				<< " -optFuncCov '" << optFuncCov_ << "'"
 				<< " " << extraOptions_
 				<< " --d " << outDir_
-				<< " -o '-exp_cov auto -cov_cutoff 300' ";
+				<< " -o '-exp_cov auto' ";
 		auto vOptFullOutputDir = njh::files::make_path(input.workDir_, outDir_);
 		//VelvetOptimiser is retried without the coverage cut off and then with -m -1 when it fails
 		auto log = logName("VelvetOptimzer");
@@ -771,12 +786,21 @@ public:
 			bfs::path velvetOutputDir = njh::files::make_path(outDir_, "MetaVelvetOutDir", "optimized_velvet_run");
 			njh::files::makeDirP(njh::files::MkdirPar{njh::files::make_path(input.workDir_, outDir_, "MetaVelvetOutDir")});
 			auto mvLog = njh::files::make_path(input.workDir_, "MetaVelvetRunLog.txt");
+			//meta-velvetg gets the insert size (when there are pairs) and a maximum peak coverage of twice the region's
+			//coverage (at least 500)
+			const double regionCoverage = input.reads_.perBaseCoverage_ * input.reads_.subSampleFrac_;
+			const double maxPeakCov = std::max(500.0, std::ceil(regionCoverage * 2));
+			std::stringstream metaVelvetArgs;
+			metaVelvetArgs << " -max_peak_cov " << maxPeakCov;
+			if(input.reads_.hasPairs() && input.reads_.insertSizeMedian_ > 0){
+				metaVelvetArgs << " -ins_length " << input.reads_.insertSizeMedian_;
+			}
 			std::stringstream cmd;
 			cmd << "cd " << input.workDir_
 					<< " && export OMP_NUM_THREADS=" << numThreads_
 					<< " && velveth " << velvetOutputDir << " " << velvethArgs.substr(velvethArgs.find(' '))
 					<< " && velvetg " << velvetOutputDir << " " << velvetgArgs.substr(velvetgArgs.find(' '))
-					<< " && meta-velvetg " << velvetOutputDir
+					<< " && meta-velvetg " << velvetOutputDir << metaVelvetArgs.str()
 					<< " > " << mvLog.filename() << " 2>&1";
 			auto runOutput = runAssemblerCmdThrow(cmd.str(), mvLog, __PRETTY_FUNCTION__);
 			logRunOutput(runOutput, njh::files::make_path(input.workDir_, velvetOutputDir), "MetaVelvet");
@@ -893,8 +917,8 @@ public:
 /**@brief SAUTE (NCBI's targeted assembler in the skesa package), run against the region's expanded reference
  *
  * Every path through SAUTE's graph is output (--all_variants), headers like "<target>:1:2:95209 3 1 6 2": the graph,
- * the variant's number, the sum of its segments' k-mer counts, then the segments it goes through. A variant's coverage
- * is its weakest segment's count per base (KC / length from the GFA), so a variant only as common as its rarest bubble.
+ * the variant's number, the sum of its segments' k-mer counts, then the segments it goes through. That sum is used
+ * as the variant's coverage.
  */
 class SauteAdapter : public OtherAssemblerAdapter {
 public:
@@ -931,47 +955,21 @@ public:
 				<< " --gfa saute.gfa --all_variants sauteAllVariants.fasta > " << log << " 2>&1";
 		runAssemblerCmdThrow(cmd.str(), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
 
-		//per base k-mer count of each graph segment
-		std::unordered_map<std::string, double> segmentCoverage;
-		{
-			InputStream gfaIn(InOptions(njh::files::make_path(input.workDir_, "saute.gfa")));
-			std::string line;
-			while(njh::files::crossPlatGetline(gfaIn, line)){
-				if(!njh::beginsWith(line, "S\t")){
-					continue;
-				}
-				auto toks = tokenizeString(line, "\t");
-				if(toks.size() < 4 || toks[2].empty()){
-					continue;
-				}
-				for(uint32_t pos = 3; pos < toks.size(); ++pos){
-					if(njh::beginsWith(toks[pos], "KC:i:")){
-						segmentCoverage[toks[1]] = njh::StrToNumConverter::stoToNum<double>(toks[pos].substr(5)) / static_cast<double>(toks[2].size());
-					}
-				}
-			}
-		}
 		AssembledContigs ret;
 		auto variantsFnp = njh::files::make_path(input.workDir_, "sauteAllVariants.fasta");
 		if(bfs::exists(variantsFnp)){
 			ret.contigs_ = readContigs(variantsFnp);
 		}
-		ret.coverage_ = coverageFromNames(ret.contigs_, [&segmentCoverage](const std::string & name){
-			//"<graph>:<variant>:<sum> seg seg ...", the graph name itself can hold colons
+		ret.coverage_ = coverageFromNames(ret.contigs_, [](const std::string & name){
+			//"<graph>:<variant>:<sum> seg seg ...", the sum is after the last colon (the graph name can hold colons)
 			auto toks = tokenizeString(name, "whitespace");
 			auto lastColon = toks.front().rfind(':');
-			auto variantColon = std::string::npos == lastColon || 0 == lastColon ? std::string::npos : toks.front().rfind(':', lastColon - 1);
-			if(std::string::npos == variantColon || toks.size() < 2){
+			if(std::string::npos == lastColon || lastColon + 1 == toks.front().size()){
 				std::stringstream ss;
 				ss << "couldn't parse the SAUTE variant header " << name << "\n";
 				throw std::runtime_error{ss.str()};
 			}
-			const auto graph = toks.front().substr(0, variantColon);
-			double coverage = std::numeric_limits<double>::max();
-			for(uint32_t pos = 1; pos < toks.size(); ++pos){
-				coverage = std::min(coverage, njh::mapAt(segmentCoverage, graph + ":" + toks[pos]));
-			}
-			return coverage;
+			return njh::StrToNumConverter::stoToNum<double>(toks.front().substr(lastColon + 1));
 		});
 		return {ret};
 	}
@@ -1112,11 +1110,9 @@ public:
 /**@brief PenguiN (penguin nuclassemble from the plass package), headers like "0 len:336" with no coverage
  *
  * PenguiN extends each seed read greedily into its own contig, so it writes many copies of each haplotype (139 contigs
- * spanning a 225bp region with 2 haplotypes in a test: 71 and 47 copies, then a tail of 1-5 copy variants). Each copy
- * gets a coverage of 1 and copies that trim to the same sequence are added up (sumDuplicateCoverage_), so a haplotype's
- * count follows how many copies PenguiN made of it, the only abundance PenguiN gives. Clustering the contigs to remove the redundancy (as done for viral
- * genomes) would merge haplotypes that differ by a SNP. Pairs are given when there are any (PenguiN takes either pairs
- * or one read file), otherwise the unpaired reads.
+ * spanning a 225bp region with 2 haplotypes in a test: 71 and 47 copies, then a tail of 1-5 copy variants). No
+ * coverage is given, so every distinct contig (after trimming) gets an equal share. Pairs are given when there are any
+ * (PenguiN takes either pairs or one read file), otherwise the unpaired reads.
  */
 class PenguinAdapter : public OtherAssemblerAdapter {
 public:
@@ -1153,9 +1149,7 @@ public:
 		if(bfs::exists(contigsFnp)){
 			ret.contigs_ = readContigs(contigsFnp, false);
 		}
-		//each copy counts once, and copies that trim to the same sequence are added up
-		ret.coverage_ = std::vector<double>(ret.contigs_.size(), 1.0);
-		ret.sumDuplicateCoverage_ = true;
+		//no coverage: an equal share per distinct contig
 		return {ret};
 	}
 };

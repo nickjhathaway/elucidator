@@ -387,8 +387,6 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	aligner alignerObj(maxLen, gapScoringParameters(5,1,0,0,0,0), substituteMatrix(2,-2), false);
 	std::vector<std::shared_ptr<seqWithKmerInfo>> finalSeqs;
 	std::unordered_map<std::string, uint32_t> finalSeqCounts;
-	//with sumDuplicateCoverage_, the coverage of the contigs that trimmed to a kept sequence, added to the kept one's
-	std::unordered_map<const seqWithKmerInfo *, double> duplicateCoverage;
 	for(const auto & seq : contigsKmerReads){
 		auto trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
 		for(auto & trimmedSeq : trimmed){
@@ -396,9 +394,6 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 			for(const auto & finalSeq : finalSeqs){
 				if(finalSeq->seqBase_.seq_ == trimmedSeq.seq_){
 					found = true;
-					if(assembled.sumDuplicateCoverage_){
-						duplicateCoverage[finalSeq.get()] += coverageFor(contigIndex(trimmedSeq.name_));
-					}
 					break;
 				}
 			}
@@ -410,10 +405,8 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	}
 
 	const double totalReads = input.reads_.totalReads();
-	//a kept sequence's coverage, plus its duplicates' with sumDuplicateCoverage_
 	auto finalCoverage = [&](const std::shared_ptr<seqWithKmerInfo> & seq) -> double {
-		auto dup = duplicateCoverage.find(seq.get());
-		return coverageFor(contigIndex(seq->seqBase_.name_)) + (duplicateCoverage.end() == dup ? 0 : dup->second);
+		return coverageFor(contigIndex(seq->seqBase_.name_));
 	};
 	double totalCoverage = 0;
 	for(const auto & seq : finalSeqs){
