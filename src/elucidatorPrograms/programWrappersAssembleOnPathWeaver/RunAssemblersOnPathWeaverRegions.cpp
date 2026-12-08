@@ -676,7 +676,7 @@ public:
 		bool doNotBreakUpAmbigousContigs = false;
 		setUp.setOption(doNotBreakUpAmbigousContigs, "--doBreakUpAmbigousContigs", "Do not Break Up Ambigous Contigs at Ns");
 		breakUpAmbigousContigs_ = !doNotBreakUpAmbigousContigs;
-		setUp.setOption(coverageCutOff_, "--coverageCutOff", "Contigs with a coverage below this are dropped, also VelvetOptimiser's -m");
+		setUp.setOption(coverageCutOff_, "--coverageCutOff", "Contigs with a coverage below this are dropped");
 		setUp.setOption(numThreads_, "--velvetNumOfThreads", "velvet Num Of Threads");
 		setUp.setOption(extraOptions_, "--extraVelvetOptimiserOptions", "Extra options to give to VelvetOptimiser");
 		setUp.setOption(outDir_, "--VelvetOptimiserOutDir", "VelvetOptimiser Out Directory name, relative to each region's working directory");
@@ -730,18 +730,12 @@ public:
 				<< " --d " << outDir_
 				<< " -o '-exp_cov auto' ";
 		auto vOptFullOutputDir = njh::files::make_path(input.workDir_, outDir_);
-		//VelvetOptimiser is retried without the coverage cut off and then with -m -1 when it fails
+		//VelvetOptimiser runs with its own minimum coverage cut off (-m 0) and is retried with -m -1 when it fails
 		auto log = logName("VelvetOptimzer");
-		auto vOptRunOutput = njh::sys::run({njh::pasteAsStr(preCovCutOff.str(), " -m ", coverageCutOff_, " > ", log, " 2>&1")});
+		auto vOptRunOutput = njh::sys::run({njh::pasteAsStr(preCovCutOff.str(), " > ", log, " 2>&1")});
 		if(!vOptRunOutput.success_){
 			if(bfs::exists(vOptFullOutputDir)){
 				bfs::rename(vOptFullOutputDir, njh::files::prependFileBasename(vOptFullOutputDir, "failed_"));
-			}
-			vOptRunOutput = njh::sys::run({njh::pasteAsStr(preCovCutOff.str(), " > ", log, " 2>&1")});
-		}
-		if(!vOptRunOutput.success_){
-			if(bfs::exists(vOptFullOutputDir)){
-				bfs::rename(vOptFullOutputDir, njh::files::prependFileBasename(vOptFullOutputDir, "failed2_"));
 			}
 			vOptRunOutput = runAssemblerCmdThrow(njh::pasteAsStr(preCovCutOff.str(), " -m -1 > ", log, " 2>&1"), njh::files::make_path(input.workDir_, log), __PRETTY_FUNCTION__);
 		}
