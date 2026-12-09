@@ -11,7 +11,13 @@
 #include <njhseq/readVectorManipulation/readVectorHelpers/readVecTrimmer.hpp>
 #include <TwoBit.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
 #include <random>
+#include <thread>
 #include <unordered_set>
 
 namespace njhseq {
@@ -528,6 +534,19 @@ struct OutputSet {
 	}
 };
 
+/**@brief Ask the system to drop its cached copy of a file so the next read comes from the disk or server */
+void dropCachedFile(const bfs::path & fnp){
+#if defined(__linux__)
+	const int fd = ::open(fnp.c_str(), O_RDONLY | O_CLOEXEC);
+	if(fd >= 0){
+		::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+		::close(fd);
+	}
+#else
+	(void) fnp;
+#endif
+}
+
 /**@brief error messages go in a one line per region table, so keep them on one line */
 std::string oneLine(std::string message){
 	for(auto & c : message){
@@ -551,6 +570,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	double minRefKmerSimilarity = 0.40;
 	uint32_t numThreads = 1;
 	bool keepTemporaryFiles = false;
+	uint32_t bamReadRetries = 3;
+	uint32_t bamReadRetryWait = 5;
 
 	seqSetUp setUp(inputCommands);
 	setUp.processDebug();
@@ -569,6 +590,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	setUp.setOption(minRefKmerSimilarity, "--minRefKmerSimilarity", "trimmed contigs whose 7-mer similarity to the region's reference is below this are dropped, they're from outside the region; 0 keeps every contig");
 	setUp.setOption(reOrientingKmerLength, "--reOrientingKmerLength", "re-orienting K-mer Length");
 	setUp.setOption(keepTemporaryFiles, "--keepTemporaryFiles", "Keep each region's reads and assembler output, by default they're deleted once the region is done");
+	setUp.setOption(bamReadRetries, "--bamReadRetries", "Times to reopen the bam and try a region again after failing to read from the bam");
+	setUp.setOption(bamReadRetryWait, "--bamReadRetryWait", "Seconds to wait before the first of the --bamReadRetries, doubles with each retry");
 	adapter.setOptions(setUp);
 	setUp.processDirectoryOutputName(njh::pasteAsStr(sample, "_", adapter.name(), "_TODAY"), true);
 	setUp.finishSetUp(std::cout);
@@ -625,6 +648,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	//chromosome lengths, to keep the expanded reference within its chromosome
 	const auto chromLens = TwoBit::TwoBitFile(twoBitFnp).getSeqLens();
 
+	std::atomic<uint32_t> bamReadFailures{0};
+
 	std::function<void()> runOnRegions = [&](){
 		BamReader bReader;
 		bReader.Open(bamFnp.string());
@@ -632,6 +657,32 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 		loadBamIndexThrow(bReader, __PRETTY_FUNCTION__);
 		TwoBit::TwoBitFile tReader(twoBitFnp);
 		std::string regionUid;
+		//after one failed read every later read of the open bam fails too, so it has to be reopened before it's used again
+		bool bamNeedsReopen = false;
+		//the reads are only written once they've all been read, so a failed try leaves nothing behind
+		auto extractReads = [&](const std::vector<GenomicRegion> & regions, const bfs::path & outPrefix){
+			for(uint32_t attempt = 0;; ++attempt){
+				try {
+					if(bamNeedsReopen){
+						dropCachedFile(bamFnp);
+						if(!bReader.Open(bamFnp.string()) || !bReader.LocateIndex()){
+							throw BamReadError{"couldn't reopen " + bamFnp.string() + ": " + bReader.GetErrorString()};
+						}
+						bamNeedsReopen = false;
+					}
+					return extractRawReadsForRegion(bReader, regions, outPrefix, readPars);
+				} catch (const BamReadError & e) {
+					bamNeedsReopen = true;
+					if(attempt >= bamReadRetries){
+						throw;
+					}
+					const std::chrono::seconds wait(static_cast<uint64_t>(bamReadRetryWait) << std::min<uint32_t>(attempt, 10));
+					std::cerr << njh::pasteAsStr(adapter.name(), " region bamReadRetry: ", regionUid, ": retry ", attempt + 1, " of ", bamReadRetries,
+							" in ", wait.count(), "s: ", e.what(), "\n") << std::flush;
+					std::this_thread::sleep_for(wait);
+				}
+			}
+		};
 		while(regionsQueue.getVal(regionUid)){
 			const auto & regions = njh::mapAt(regionsByUid, regionUid);
 			const auto workDir = njh::files::make_path(setUp.pars_.directoryName_, regionUid);
@@ -647,7 +698,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 				for(const auto & region : regions){
 					input.minRegionLen_ = std::min<uint32_t>(input.minRegionLen_, region.getLen());
 				}
-				input.reads_ = extractRawReadsForRegion(bReader, regions, njh::files::make_path(workDir, "reads"), readPars);
+				input.reads_ = extractReads(regions, njh::files::make_path(workDir, "reads"));
 				{
 					std::lock_guard<std::mutex> lock(readsByUidMut);
 					readsByUid[regionUid] = input.reads_;
@@ -722,6 +773,11 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 					} catch (std::exception & e) {
 						out.addError(regionUid, oneLine(e.what()));
 					}
+				}
+			} catch (const BamReadError & e) {
+				++bamReadFailures;
+				for(auto & out : outputs){
+					out->addError(regionUid, oneLine(njh::pasteAsStr("bamReadFailed: ", e.what())));
 				}
 			} catch (std::exception & e) {
 				for(auto & out : outputs){
@@ -802,6 +858,12 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 		}
 	}
 	//the region working directories are inside the main output directory and have been removed one by one, nothing else is left over
+	//these regions would otherwise look like they just didn't assemble, so fail to let the sample be run again
+	if(bamReadFailures > 0){
+		std::cerr << adapter.name() << " error, failed to read " << bamReadFailures << " of " << regionNames.size() << " regions from "
+				<< bamFnp.string() << ", see exceptionsMessages.tab.txt" << std::endl;
+		return 1;
+	}
 	return 0;
 }
 
