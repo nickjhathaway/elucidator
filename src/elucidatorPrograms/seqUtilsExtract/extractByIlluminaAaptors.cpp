@@ -16,6 +16,7 @@
 #include <optional>
 #include <utility>
 #include <mutex>
+#include <atomic>
 #include <sstream>
 
 
@@ -1826,6 +1827,41 @@ struct OneEndRescuePars {
 	double flankGateIdentity_ = .95;
 };
 
+//settings for turning on --bothEndsOnly when the library swapped many barcodes between samples
+struct AutoBothEndsOnlyPars {
+	bool on_ = true;
+	//libraries assigned on one end without control bleed swapped 1-4% of reads (native RH5 1.1-1.9%, Aurel runs 2 and 3 4.0%),
+	//the ones with bleed in every control 21% and 34% (PfPHAST May2026 and KDG26 plates)
+	double swapRateCutOff_ = .10;
+	//input reads read by the first pass that estimates the swap rate
+	uint32_t estimateReads_ = 100000;
+	//reads needing barcodes called at both ends before the estimate is used
+	uint32_t minCalledBothEnds_ = 1000;
+};
+
+//reads whose two ends were called as the same sample or two different samples, only counting barcodes on the sample sheet
+struct SampleSwapCounts {
+	uint64_t matched_ = 0;
+	uint64_t swapped_ = 0;
+
+	void add(const std::string & pairStatus, const std::string & fwdCall, const std::string & revCall,
+			const std::unordered_set<std::string> & unusedBarcodeNames, uint64_t count = 1){
+		if("matched" == pairStatus && 0 == unusedBarcodeNames.count(fwdCall)){
+			matched_ += count;
+		}else if("mismatched" == pairStatus && 0 == unusedBarcodeNames.count(fwdCall) && 0 == unusedBarcodeNames.count(revCall)){
+			swapped_ += count;
+		}
+	}
+
+	uint64_t calledBothEnds() const {
+		return matched_ + swapped_;
+	}
+
+	double rate() const {
+		return 0 == calledBothEnds() ? 0 : swapped_/static_cast<double>(calledBothEnds());
+	}
+};
+
 /**@brief get the best adaptor for one end of a read
  * @param preferred the adaptor that a read in the forward direction has at this end, wins ties (native kits have the same adaptor on both)
  * @param other the other adaptor at this end
@@ -1923,7 +1959,17 @@ int seqUtilsExtractRunner::extractByNanoporeBarcodes(const njh::progutils::CmdAr
 			"A barcode needs this many more matching bases than any other to be called by itself, 0 means just take the best (ties broken by alignment score)");
 	setUp.setOption(barcodeSampleSheet, "--illuminaBarcodeSampleSheet,--barcodeSampleSheet",
 			"Barcode Sample Sheet, columns sample_name, fw, rev (barcode sequences); can also be sample_name and barcode (e.g. barcode01) or a dorado name key (barcode name then sample, no header)", true);
-	setUp.setOption(rescuePars.bothEndsOnly_, "--bothEndsOnly", "Only assign reads with the same barcode called at both ends, no assigning on one end's barcode");
+	setUp.setOption(rescuePars.bothEndsOnly_, "--bothEndsOnly", "Only assign reads with the same barcode called at both ends, no assigning on one end's barcode; turns it on whatever the sample swap rate");
+	AutoBothEndsOnlyPars autoPars;
+	bool noAutoBothEndsOnly = false;
+	setUp.setOption(noAutoBothEndsOnly, "--noAutoBothEndsOnly",
+			"Don't turn on --bothEndsOnly from the sample swap rate, by default a first pass over the start of the input estimates the rate of reads whose two ends call different samples and turns it on at or above --autoBothEndsOnlySwapRate");
+	autoPars.on_ = !noAutoBothEndsOnly;
+	setUp.setOption(autoPars.swapRateCutOff_, "--autoBothEndsOnlySwapRate",
+			"Sample swap rate (reads with ends calling two different samples over those plus reads with both ends calling the same sample, sample sheet barcodes only) at or above which --bothEndsOnly is turned on");
+	setUp.setOption(autoPars.estimateReads_, "--autoBothEndsOnlyEstimateReads", "Number of input reads the first pass reads to estimate the sample swap rate");
+	setUp.setOption(autoPars.minCalledBothEnds_, "--autoBothEndsOnlyMinReads",
+			"Reads with both ends called needed in the first pass to use the estimate, with fewer --bothEndsOnly stays off");
 	setUp.setOption(rescuePars.fromMismatched_, "--oneEndFromMismatched", "Also assign on one end's barcode when the two ends confidently called different samples, otherwise those stay in mismatchedSamplesFastq/");
 	setUp.setOption(rescuePars.keepConflicting_, "--oneEndKeepConflicting",
 			"Also assign on one end's barcode when the other end called a different sample below the one end check, by default these are left out since many of them are real swaps");
@@ -1996,6 +2042,52 @@ int seqUtilsExtractRunner::extractByNanoporeBarcodes(const njh::progutils::CmdAr
 	auto mismatchDirectionsDir = njh::files::make_path(setUp.pars_.directoryName_, "mismatchDirectionsFastq");
 	njh::files::makeDir(njh::files::MkdirPar{mismatchDirectionsDir});
 	outputs.addReader(mismatchDirectionsName, SeqIOOptions::genFastqOutGz(njh::files::make_path(mismatchDirectionsDir, mismatchDirectionsName)));
+
+	//first pass over the start of the input to estimate the sample swap rate
+	SampleSwapCounts estimateCounts;
+	std::string bothEndsOnlyDecidedBy = rescuePars.bothEndsOnly_ ? "forced" : "autoOff";
+	if(!rescuePars.bothEndsOnly_ && autoPars.on_){
+		SeqInput estimateReader(setUp.pars_.ioOptions_);
+		estimateReader.openIn();
+		std::atomic<uint32_t> readsTaken{0};
+		std::mutex estimateMut;
+		std::function<void()> estimateSwaps = [&](){
+			BarcodeEndCaller caller(barcodes, pars.barIdentityCutOff_, barcodeMatchMargin, false);
+			AdaptorPairFinder finder(pars, setUp.pars_.debug_);
+			InnerAdaptorSplitter splitter(pars, barcodes, splitPars);
+			SampleSwapCounts local;
+			std::ostream noInfo(nullptr);
+			seqInfo inRead;
+			std::vector<seqInfo> pieces;
+			while(readsTaken++ < autoPars.estimateReads_ && estimateReader.readNextReadLock(inRead)){
+				splitter.split(inRead, pieces);
+				for(auto & seq : pieces){
+					auto res = finder.process(seq, noInfo);
+					if(AdaptorReadOutcome::pass != res.outcome_){
+						continue;
+					}
+					auto call = callBarcodePair(caller, res.forwardBar_, res.reverseBar_, true, false, mismatchConfirmIdentityCutOff);
+					local.add(call.pairStatus_, call.fwdCall_, call.revCall_, unusedBarcodeNames);
+				}
+			}
+			std::lock_guard<std::mutex> lock(estimateMut);
+			estimateCounts.matched_ += local.matched_;
+			estimateCounts.swapped_ += local.swapped_;
+		};
+		njh::concurrent::runVoidFunctionThreaded(estimateSwaps, numThreads);
+		estimateReader.closeIn();
+		if(estimateCounts.calledBothEnds() < autoPars.minCalledBothEnds_){
+			bothEndsOnlyDecidedBy = "autoTooFewReads";
+		}else if(estimateCounts.rate() >= autoPars.swapRateCutOff_){
+			rescuePars.bothEndsOnly_ = true;
+			bothEndsOnlyDecidedBy = "autoSwapRate";
+		}else{
+			bothEndsOnlyDecidedBy = "autoBelowSwapRate";
+		}
+		std::cout << "estimated sample swap rate: " << estimateCounts.rate()
+				<< " (" << estimateCounts.swapped_ << " of " << estimateCounts.calledBothEnds() << " reads with both ends called)"
+				<< ", --bothEndsOnly " << (rescuePars.bothEndsOnly_ ? "on" : "off") << " (" << bothEndsOnlyDecidedBy << ")" << std::endl;
+	}
 
 	//the per thread finders and splitters are added into these for the reports
 	AdaptorPairFinder finderTotals(pars, setUp.pars_.debug_);
@@ -2433,6 +2525,24 @@ int seqUtilsExtractRunner::extractByNanoporeBarcodes(const njh::progutils::CmdAr
 		}
 	}
 	writeBarcodePairCounts(setUp.pars_.directoryName_, barcodePairCounts, fullPass);
+	{
+		//the sample swap rate over the whole input, next to the first pass estimate that decided --bothEndsOnly
+		SampleSwapCounts wholeCounts;
+		for(const auto & pairCount : barcodePairCounts){
+			wholeCounts.add(std::get<2>(pairCount.first), std::get<0>(pairCount.first), std::get<1>(pairCount.first), unusedBarcodeNames, pairCount.second);
+		}
+		OutputStream decisionOut(njh::files::make_path(setUp.pars_.directoryName_, "bothEndsOnlyDecision.tab.txt"));
+		decisionOut << "setting\tvalue" << std::endl;
+		decisionOut << "bothEndsOnly\t" << njh::boolToStr(rescuePars.bothEndsOnly_) << std::endl;
+		decisionOut << "decidedBy\t" << bothEndsOnlyDecidedBy << std::endl;
+		decisionOut << "swapRateCutOff\t" << autoPars.swapRateCutOff_ << std::endl;
+		decisionOut << "estimateReadsCalledBothEnds\t" << estimateCounts.calledBothEnds() << std::endl;
+		decisionOut << "estimateSwapped\t" << estimateCounts.swapped_ << std::endl;
+		decisionOut << "estimateSwapRate\t" << estimateCounts.rate() << std::endl;
+		decisionOut << "wholeInputReadsCalledBothEnds\t" << wholeCounts.calledBothEnds() << std::endl;
+		decisionOut << "wholeInputSwapped\t" << wholeCounts.swapped_ << std::endl;
+		decisionOut << "wholeInputSwapRate\t" << wholeCounts.rate() << std::endl;
+	}
 
 	return 0;
 }
