@@ -312,6 +312,18 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 	setUp.setOption(getReverseCompOfGenomeRegions, "--getReverseCompOfGenomeRegions", "get Reverse Comp Of Genome Regions");
 
 	setUp.processWritingOptions(outOpts);
+	// --dout writes a directory: the k-mer tables plus the regions and sequences each set was built from
+	setUp.processDirectoryOutputName(false);
+	const bool directoryOutput = setUp.commands_.hasFlagCaseInsenNoDash("--dout");
+	const std::string dirKmerTableName = "kmerSets.tsv.gz";
+	if (directoryOutput) {
+		if (setUp.commands_.hasFlagCaseInsenNoDash("--out")) {
+			setUp.failed_ = true;
+			setUp.addWarning("use either --out or --dout, not both");
+		}
+		outOpts = OutOptions(njh::files::make_path(setUp.pars_.directoryName_, dirKmerTableName));
+		outOpts.overWriteFile_ = true;
+	}
 	bfs::path nonUniqueOutputFnp = njh::files::prependFileBasename(outOpts.outName(), "nonUniqueKmers_");
 	setUp.setOption(nonUniqueOutputFnp, "--nonUniqueOutputFnp", "non Unique Output Fnp");
 	OutOptions nonUniqKmersOutOpts(nonUniqueOutputFnp);
@@ -346,6 +358,9 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 	}
 	countPars.setOptions(setUp);
 	setUp.finishSetUp(std::cout);
+	if (directoryOutput) {
+		setUp.startARunLog(setUp.pars_.directoryName_);
+	}
 
 	//set up 2bit file
 	bfs::path genome2bitFnp = bfs::path(genomeFnp).replace_extension("").string() + ".2bit";
@@ -648,87 +663,92 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 			}
 		}
 	} else {
-		for(const auto & region : inbetweenRegions){
-			if(region.length()>=countPars.kmerLength_){
-				if(setUp.pars_.verbose_){
-					std::cout << region.name_ << std::endl;
-					for(const auto & finalKmerSet : finalKmersPerInput){
-						std::cout << "\t" << "prior to filter for set: " << finalKmerSet.first  << " " << finalKmerSet.second.size() << std::endl;
-					}
-					std::cout << "\t" << "nonUniqueKmers: " << nonUniqueKmers.size()  << std::endl;
-					if(!doNotWriteOutSeparateGenome){
-						std::cout << "\t" << "restOfGenomeUniqueKmers: " << restOfGenomeUniqueKmers.size() << std::endl << std::endl;
-					}
-				}
-				std::set<uint64_t> kmersPerInbetween;
-				std::set<uint64_t> kmersPerInbetween_revCompForFiltering;
-				auto currentSeq = GenomicRegion(region).extractSeq(tReader);
-				if(upperCase){
+		// The regions are independent: a set k-mer is dropped if it (or, when no reverse complements were gathered,
+		// its reverse complement) is anywhere in the rest of the genome, and a genome k-mer is kept unless it ends
+		// up non-unique, which does not depend on the order the regions are seen in. So gather each region's
+		// k-mers in parallel, note the set k-mers it shares, and filter once at the end.
+		const bool checkRevComp = !getReverseCompOfGenomeRegions && !getReverseCompOfInputRegions;
+		std::unordered_set<uint64_t> allSetKmers;
+		for (const auto &finalKmerSet: finalKmersPerInput) {
+			allSetKmers.insert(finalKmerSet.second.begin(), finalKmerSet.second.end());
+		}
+		std::vector<Bed6RecordCore> regionsToScan;
+		for (const auto &region: inbetweenRegions) {
+			if (region.length() >= countPars.kmerLength_) {
+				regionsToScan.emplace_back(region);
+			}
+		}
+		njh::concurrent::LockableQueue<Bed6RecordCore> regionQueue(regionsToScan);
+		std::vector<uint64_t> genomeKmers;
+		std::vector<uint64_t> sharedSetKmers;
+		std::mutex mut;
+		std::function<void()> scanRegions = [&]() {
+			TwoBit::TwoBitFile threadReader(genome2bitFnp);
+			std::vector<uint64_t> localGenome;
+			std::vector<uint64_t> localShared;
+			Bed6RecordCore region;
+			while (regionQueue.getVal(region)) {
+				std::unordered_set<uint64_t> kmersPerInbetween;
+				std::unordered_set<uint64_t> kmersPerInbetween_revCompForFiltering;
+				auto currentSeq = GenomicRegion(region).extractSeq(threadReader);
+				if (upperCase) {
 					njh::strToUpper(currentSeq.seq_);
 				}
 				genomeGather.addFilteredHashedKmers(currentSeq.seq_, kmersPerInbetween,
 						getReverseCompOfGenomeRegions ? kmersPerInbetween : kmersPerInbetween_revCompForFiltering);
-
-				//filter kmers
-				std::map<std::string, std::set<uint64_t> > filterKmers;
-				for (const auto &finalKmerSet: finalKmersPerInput) {
-					std::vector<uint64_t> uniqueTo_finalKmerSet;
-					uniqueTo_finalKmerSet.reserve(finalKmerSet.second.size());
-					std::vector<uint64_t> uniqueTo_kmersPerInbetween;
-					uniqueTo_kmersPerInbetween.reserve(kmersPerInbetween.size());
-					std::vector<uint64_t> shared;
-					njh::decompose_sets(finalKmerSet.second.begin(), finalKmerSet.second.end(),
-															kmersPerInbetween.begin(), kmersPerInbetween.end(),
-															std::back_inserter(uniqueTo_finalKmerSet),
-															std::back_inserter(uniqueTo_kmersPerInbetween),
-															std::back_inserter(shared));
-
-					if (!getReverseCompOfGenomeRegions && !getReverseCompOfInputRegions) {
-						// did not get reverse complement of rest of genome or the input so have to make sure the kmers of
-						// the input set are not in the reverse complement of the genome
-						std::vector<uint64_t> uniqueTo_finalKmerSet_again;
-						uniqueTo_finalKmerSet_again.reserve(uniqueTo_finalKmerSet.size());
-						std::vector<uint64_t> uniqueTo_kmersPerInbetween_revCompForFiltering;
-						uniqueTo_kmersPerInbetween_revCompForFiltering.reserve(kmersPerInbetween_revCompForFiltering.size());
-						//now the non-unique kmers to the whole genome reverse complement gets added to the shared vector again
-						njh::decompose_sets(finalKmerSet.second.begin(), finalKmerSet.second.end(),
-												kmersPerInbetween_revCompForFiltering.begin(), kmersPerInbetween_revCompForFiltering.end(),
-												std::back_inserter(uniqueTo_finalKmerSet_again),
-												std::back_inserter(uniqueTo_kmersPerInbetween_revCompForFiltering),
-												std::back_inserter(shared));
-						uniqueTo_finalKmerSet = uniqueTo_finalKmerSet_again;
+				for (const auto k: kmersPerInbetween) {
+					if (njh::in(k, allSetKmers)) {
+						localShared.emplace_back(k);
 					}
-					//make sure to add the reverse complement of the shared kmer as well, this will handle when the reverse complement
-					//wasn't gotten for either the input or the rest of the genome
-					for (const auto k : shared) {
-						nonUniqueKmers.emplace(k);
-						nonUniqueKmers.emplace(hasher.revComp(k));
-					}
-					for(const auto & finalKmer: uniqueTo_finalKmerSet){
-						if(!njh::in(finalKmer, nonUniqueKmers)){
-							filterKmers[finalKmerSet.first].emplace(finalKmer);
+				}
+				if (checkRevComp) {
+					for (const auto k: kmersPerInbetween_revCompForFiltering) {
+						if (njh::in(k, allSetKmers)) {
+							localShared.emplace_back(k);
 						}
 					}
 				}
-				finalKmersPerInput = std::move(filterKmers);
-
-				if(!doNotWriteOutSeparateGenome){
-					for(const auto & finalKmer: kmersPerInbetween){
-						if(!njh::in(finalKmer, nonUniqueKmers)){
-							restOfGenomeUniqueKmers.emplace(finalKmer);
-						}
-					}
+				if (!doNotWriteOutSeparateGenome) {
+					localGenome.insert(localGenome.end(), kmersPerInbetween.begin(), kmersPerInbetween.end());
 				}
+			}
+			std::lock_guard<std::mutex> lock(mut);
+			genomeKmers.insert(genomeKmers.end(), localGenome.begin(), localGenome.end());
+			sharedSetKmers.insert(sharedSetKmers.end(), localShared.begin(), localShared.end());
+		};
+		njh::concurrent::runVoidFunctionThreaded(scanRegions, countPars.numThreads_);
 
-				if(setUp.pars_.verbose_){
-					for(const auto & finalKmerSet : finalKmersPerInput){
-						std::cout << "\t" << "set: " << finalKmerSet.first  << " " << finalKmerSet.second.size() << std::endl;
-					}
-					std::cout << "\t" << "nonUniqueKmers: " << nonUniqueKmers.size()  << std::endl;
-					if(!doNotWriteOutSeparateGenome){
-						std::cout << "\t" << "restOfGenomeUniqueKmers: " << restOfGenomeUniqueKmers.size() << std::endl << std::endl;
-					}
+		//make sure to add the reverse complement of the shared kmer as well, this will handle when the reverse complement
+		//wasn't gotten for either the input or the rest of the genome
+		for (const auto k: sharedSetKmers) {
+			nonUniqueKmers.emplace(k);
+			nonUniqueKmers.emplace(hasher.revComp(k));
+		}
+		std::map<std::string, std::set<uint64_t> > filterKmers;
+		for (const auto &finalKmerSet: finalKmersPerInput) {
+			for (const auto &finalKmer: finalKmerSet.second) {
+				if (!njh::in(finalKmer, nonUniqueKmers)) {
+					filterKmers[finalKmerSet.first].emplace_hint(filterKmers[finalKmerSet.first].end(), finalKmer);
 				}
+			}
+		}
+		finalKmersPerInput = std::move(filterKmers);
+		if (!doNotWriteOutSeparateGenome) {
+			njh::sort(genomeKmers);
+			genomeKmers.erase(std::unique(genomeKmers.begin(), genomeKmers.end()), genomeKmers.end());
+			for (const auto k: genomeKmers) {
+				if (!njh::in(k, nonUniqueKmers)) {
+					restOfGenomeUniqueKmers.emplace_hint(restOfGenomeUniqueKmers.end(), k);
+				}
+			}
+		}
+		if (setUp.pars_.verbose_) {
+			for (const auto &finalKmerSet: finalKmersPerInput) {
+				std::cout << "\t" << "set: " << finalKmerSet.first << " " << finalKmerSet.second.size() << std::endl;
+			}
+			std::cout << "\t" << "nonUniqueKmers: " << nonUniqueKmers.size() << std::endl;
+			if (!doNotWriteOutSeparateGenome) {
+				std::cout << "\t" << "restOfGenomeUniqueKmers: " << restOfGenomeUniqueKmers.size() << std::endl << std::endl;
 			}
 		}
 	}
@@ -744,6 +764,86 @@ int kmerSetExpRunner::findUniqKmersFromGenomeSubRegionsMultiple(const njh::progu
 	KmerCollectionIO::writeHashedCollections(out, finalKmersPerInput, countPars.kmerLength_);
 	KmerCollectionIO::writeHashedCollection(nonUniqKmersOut, nonUniqueRegionName, nonUniqueKmers, countPars.kmerLength_);
 
+	if (directoryOutput) {
+		// beds/<set>.bed, refs/<set>.fasta (the set's regions, strand applied, then any --kmerSetFnps sequences),
+		// regions.tsv (the input table pointing at beds/) and setInfo.tsv
+		const auto bedsDir = njh::files::make_path(setUp.pars_.directoryName_, "beds");
+		const auto refsDir = njh::files::make_path(setUp.pars_.directoryName_, "refs");
+		njh::files::makeDirP(njh::files::MkdirPar(bedsDir));
+		njh::files::makeDirP(njh::files::MkdirPar(refsDir));
+		struct SetSeqInfo {
+			uint32_t regions = 0;
+			uint32_t seqs = 0;
+			uint64_t bases = 0;
+		};
+		std::map<std::string, SetSeqInfo> setSeqInfos;
+		std::map<std::string, std::vector<seqInfo>> setSeqs;
+		for (const auto &regionBeds: allBedsByRegion) {
+			OutputStream bedOut(njh::files::make_path(bedsDir, regionBeds.first + ".bed"));
+			for (const auto &region: regionBeds.second) {
+				bedOut << region->toDelimStrWithExtra() << "\n";
+				auto seq = GenomicRegion(*region).extractSeq(tReader);
+				if (upperCase) {
+					njh::strToUpper(seq.seq_);
+				}
+				setSeqs[regionBeds.first].emplace_back(seq);
+			}
+			setSeqInfos[regionBeds.first].regions = regionBeds.second.size();
+		}
+		if (kmerSetFnpsSet) {
+			table kmerSetFnpsTable(kmerSetFnps, "\t", true);
+			for (const auto &row: kmerSetFnpsTable) {
+				SeqInput reader(SeqIOOptions::genFastaIn(row[kmerSetFnpsTable.getColPos("fasta")]));
+				reader.openIn();
+				seqInfo seq;
+				while (reader.readNextRead(seq)) {
+					if (upperCase) {
+						njh::strToUpper(seq.seq_);
+					}
+					setSeqs[row[kmerSetFnpsTable.getColPos("set")]].emplace_back(seq);
+				}
+			}
+		}
+		for (const auto &set: setSeqs) {
+			OutputStream refOut(njh::files::make_path(refsDir, set.first + ".fasta"));
+			for (const auto &seq: set.second) {
+				refOut << ">" << seq.name_ << "\n" << seq.seq_ << "\n";
+				++setSeqInfos[set.first].seqs;
+				setSeqInfos[set.first].bases += seq.seq_.size();
+			}
+		}
+		{
+			OutputStream regionsOut(njh::files::make_path(setUp.pars_.directoryName_, "regions.tsv"));
+			auto columnNames = regionTab.columnNames_;
+			const bool addOriginal = !njh::in(std::string("original_bed"), columnNames);
+			if (addOriginal) {
+				columnNames.emplace_back("original_bed");
+			}
+			regionsOut << njh::conToStr(columnNames, "\t") << "\n";
+			const auto setColPos = regionTab.getColPos("set");
+			const auto bedColPos = regionTab.getColPos("bed");
+			for (auto row: regionTab) {
+				const auto originalBed = row[bedColPos];
+				row[bedColPos] = njh::pasteAsStr("beds/", row[setColPos], ".bed");
+				if (addOriginal) {
+					row.emplace_back(originalBed);
+				}
+				regionsOut << njh::conToStr(row, "\t") << "\n";
+			}
+		}
+		{
+			OutputStream infoOut(njh::files::make_path(setUp.pars_.directoryName_, "setInfo.tsv"));
+			infoOut << "set\tregions\trefSeqs\trefBases\tuniqueKmers" << "\n";
+			for (const auto &info: setSeqInfos) {
+				const auto kmers = njh::in(info.first, finalKmersPerInput) ? finalKmersPerInput.at(info.first).size() : 0;
+				infoOut << info.first
+								<< "\t" << info.second.regions
+								<< "\t" << info.second.seqs
+								<< "\t" << info.second.bases
+								<< "\t" << kmers << "\n";
+			}
+		}
+	}
 	return 0;
 }
 
