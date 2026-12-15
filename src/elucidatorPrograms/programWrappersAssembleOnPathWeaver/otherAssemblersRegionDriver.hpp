@@ -15,7 +15,8 @@
  *   3) hands the reads to an OtherAssemblerAdapter, which runs one assembler and returns its contigs and coverage
  *   4) re-orients and trims the contigs to the reference, drops trimmed contigs that share too few k-mers with the
  *      reference (--minRefKmerSimilarity, pieces from outside the region that the trim forced onto it), gives each a read
- *      count, and adds them to final/allFinal.fasta (region fully assembled) or partial/allPartial.fasta
+ *      count, and adds them to final/allFinal.fasta (region fully assembled) or partial/allPartial.fasta; with
+ *      --wholeContigs they are only re-oriented, for circular genomes
  *   5) deletes the region's working directory (unless --keepTemporaryFiles), so a run leaves only the final tables
  *
  * There's nothing to keep from a PathWeaver run beforehand, the reads come from the BAM each time.

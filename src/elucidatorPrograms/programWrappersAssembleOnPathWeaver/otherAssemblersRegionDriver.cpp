@@ -336,7 +336,8 @@ struct ProcessedContigs {
  * their assembler name back in the meta data.
  *
  * @param trimToRef trim each contig to the reference; when false (a gene family, whose members in other strains differ
- * too much from the references to trim to) contigs are only re-oriented, kept whole and marked as not trimmed
+ * too much from the references to trim to, or a circular genome, which an assembler can start anywhere) contigs are only
+ * re-oriented, kept whole and marked as not trimmed
  */
 ProcessedContigs processContigs(const AssembledContigs & assembled,
 		const RefSeqsWithKmers & refSeqs,
@@ -412,17 +413,21 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 		return len(seq1->seqBase_) > len(seq2->seqBase_);
 	});
 
-	uint64_t maxLen = 0;
-	readVec::getMaxLength(refSeqs.refSeqs_, maxLen);
-	readVec::getMaxLength(contigsKmerReads, maxLen);
-	aligner alignerObj(maxLen, gapScoringParameters(5,1,0,0,0,0), substituteMatrix(2,-2), false);
+	//only needed for trimming, its memory grows with the square of the length (about 19 GB at 34 kb)
+	std::unique_ptr<aligner> alignerObj;
+	if(trimToRef){
+		uint64_t maxLen = 0;
+		readVec::getMaxLength(refSeqs.refSeqs_, maxLen);
+		readVec::getMaxLength(contigsKmerReads, maxLen);
+		alignerObj = std::make_unique<aligner>(maxLen, gapScoringParameters(5,1,0,0,0,0), substituteMatrix(2,-2), false);
+	}
 	std::vector<std::shared_ptr<seqWithKmerInfo>> finalSeqs;
 	std::vector<double> finalSeqsRefKmerSimilarity;
 	std::unordered_map<std::string, uint32_t> finalSeqCounts;
 	for(const auto & seq : contigsKmerReads){
 		std::vector<seqInfo> trimmed;
 		if(trimToRef){
-			trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
+			trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, *alignerObj, false);
 		}else{
 			trimmed.emplace_back(seq->seqBase_);
 			trimmed.back().on_ = false;
@@ -715,6 +720,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	double minRefKmerSimilarity = 0.40;
 	uint32_t numThreads = 1;
 	bool keepTemporaryFiles = false;
+	bool wholeContigs = false;
 	uint32_t bamReadRetries = 3;
 	uint32_t bamReadRetryWait = 5;
 
@@ -733,6 +739,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	setUp.setOption(readPars.subSampleSeed_, "--subSampleSeed", "Seed for picking the reads when sub-sampling");
 	setUp.setOption(minFinalLength, "--minFinalLength", "min Final Length, trimmed contigs shorter than this are dropped");
 	setUp.setOption(minRefKmerSimilarity, "--minRefKmerSimilarity", "trimmed contigs whose 7-mer similarity to the region's reference is below this are dropped, they're from outside the region; 0 keeps every contig");
+	setUp.setOption(wholeContigs, "--wholeContigs", "Don't trim contigs to the region, only re-orient them; for regions that are a whole circular genome, which an assembler can start anywhere. "
+			"Every contig has trimStatus=false, and a region succeeds (goes to final/) when it has any contig");
 	setUp.setOption(reOrientingKmerLength, "--reOrientingKmerLength", "re-orienting K-mer Length");
 	setUp.setOption(keepTemporaryFiles, "--keepTemporaryFiles", "Keep each region's reads and assembler output, by default they're deleted once the region is done");
 	setUp.setOption(bamReadRetries, "--bamReadRetries", "Times to reopen the bam and try a region again after failing to read from the bam");
@@ -862,9 +870,10 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 						continue;
 					}
 					try {
-						auto processed = processContigs(assembled[outPos], refSeqs, input, reOrientingKmerLength);
-						const bool success = processed.allPassTrim_ && !processed.aboveCutOff_.empty();
-						recordProcessed(out, regionUid, sample, processed, success, processed.uniqHaps_);
+						auto processed = processContigs(assembled[outPos], refSeqs, input, reOrientingKmerLength, !wholeContigs);
+						const bool success = !processed.aboveCutOff_.empty() && (wholeContigs || processed.allPassTrim_);
+						const uint32_t uniqHaps = wholeContigs ? static_cast<uint32_t>(processed.aboveCutOff_.size()) : processed.uniqHaps_;
+						recordProcessed(out, regionUid, sample, processed, success, uniqHaps);
 					} catch (std::exception & e) {
 						out.addError(regionUid, oneLine(e.what()));
 					}
