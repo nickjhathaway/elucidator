@@ -62,6 +62,32 @@ UniqueKmerSetHelper::CompareReadToSetRes compareKmersToSets(const KmerCollection
 	return ret;
 }
 
+/**
+ * @brief Whether a read assigned to this set gets an original orientation copy: only real sets, not undetermined or an excluded set
+ */
+bool writesOriginal(const std::string &setName, const UniqueKmerSetHelper::ProcessReadForExtractingPars &extractingPars) {
+	return extractingPars.writeOriginalOrientation && "undetermined" != setName &&
+				 !njh::in(setName, extractingPars.compPars.excludeSetNames);
+}
+
+/**
+ * @brief Whether a mate assigned here can go along with its mate into another set's original orientation output: no set, or an excluded (background) set such as genomeRest
+ */
+bool canJoinMate(const std::string &setName, const UniqueKmerSetHelper::ProcessReadForExtractingPars &extractingPars) {
+	return "undetermined" == setName || njh::in(setName, extractingPars.compPars.excludeSetNames);
+}
+
+/**
+ * @brief The second mate as sequenced (pairs are read in with the mate reverse complemented)
+ */
+seqInfo mateAsSequenced(const PairedRead &pseq) {
+	seqInfo mate = pseq.mateSeqBase_;
+	if (pseq.mateRComplemented_) {
+		mate.reverseComplementRead(false, true);
+	}
+	return mate;
+}
+
 }  // namespace
 
 UniqueKmerSetHelper::CompareReadToSetRes UniqueKmerSetHelper::compareReadToSets(PairedRead &pseq,
@@ -118,9 +144,17 @@ bool UniqueKmerSetHelper::readPassesQCChecks(seqInfo &seq,
 void UniqueKmerSetHelper::processReadForExtracting(seqInfo &seq,
 																									 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																									 const ProcessReadForExtractingPars & extractingPars,
-																									 MultiSeqIO & seqOut, ProcessReadForExtractingCounts & counts
+																									 MultiSeqIO & seqOut, ProcessReadForExtractingCounts & counts,
+																									 bool isSecondMate
 																									 ){
-
+	//the read as sequenced, before it is reoriented and corrected
+	std::unique_ptr<seqInfo> original;
+	if (extractingPars.writeOriginalOrientation) {
+		original = std::make_unique<seqInfo>(seq);
+		if (isSecondMate) {
+			original->reverseComplementRead(false, true);
+		}
+	}
 
 	auto compRes = UniqueKmerSetHelper::compareReadToSets(seq, uniqueKmersPerSet, extractingPars.compPars);
 	extractingPars.correctForSet(compRes.winnerSet, seq);
@@ -155,6 +189,9 @@ void UniqueKmerSetHelper::processReadForExtracting(seqInfo &seq,
 				seqOut.openWrite(njh::pasteAsStr(compRes.winnerSet, "-single"), seq);
 			}
 		}
+		if (original && writesOriginal(compRes.winnerSet, extractingPars)) {
+			seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compRes.winnerSet, false), *original);
+		}
 	}
 }
 
@@ -175,6 +212,11 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 																									 const ProcessReadForExtractingPars &extractingPars,
 																									 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts
 																									 ) {
+	//the pair as sequenced, before it is reoriented and corrected
+	std::unique_ptr<PairedRead> original;
+	if (extractingPars.writeOriginalOrientation) {
+		original = std::make_unique<PairedRead>(pseq);
+	}
 
 	// auto compRes = UniqueKmerSetHelper::compareReadToSets(pseq, uniqueKmersPerSet, extractingPars.compPars);
 	//
@@ -287,6 +329,9 @@ void UniqueKmerSetHelper::processReadForExtractingPairsTogether(PairedRead &pseq
 					seqOut.openWrite(njh::pasteAsStr(compRes.winnerSet, "-paired"), pseq);
 				}
 			}
+			if (original && writesOriginal(compRes.winnerSet, extractingPars)) {
+				seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compRes.winnerSet, true), *original);
+			}
 		}
 	}
 }
@@ -301,6 +346,11 @@ void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq
 	// 	std::cout << extractingPars.compPars.hardCountOff << std::endl;
 	// 	std::cout << extractingPars.compPars.fracCutOff << std::endl;
 	// }
+	//the pair as sequenced, before it is reoriented and corrected
+	std::unique_ptr<PairedRead> original;
+	if (extractingPars.writeOriginalOrientation) {
+		original = std::make_unique<PairedRead>(pseq);
+	}
 
 	auto compResFirstMate = UniqueKmerSetHelper::compareReadToSets(pseq.seqBase_, uniqueKmersPerSet,
 																																 extractingPars.compPars);
@@ -333,6 +383,9 @@ void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq
 				seqOut.openWrite(njh::pasteAsStr(compResFirstMate.winnerSet, "-paired"), pseq);
 			}
 		}
+		if (original && writesOriginal(compResFirstMate.winnerSet, extractingPars)) {
+			seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compResFirstMate.winnerSet, true), *original);
+		}
 	} else if (compResFirstMate.winnerSet == compResSecondMate.winnerSet &&
 	           compResFirstMate.winnerRevComp != compResSecondMate.winnerRevComp &&
 	           !njh::in(compResFirstMate.winnerSet, extractingPars.compPars.excludeSetNames)) {
@@ -350,6 +403,29 @@ void UniqueKmerSetHelper::processReadForExtractingPairsSeparate(PairedRead &pseq
 			seqOut.openWrite(njh::pasteAsStr("undetermined", "-paired"), pseq);
 		}
 	} else {
+		if (original) {
+			//as sequenced: a mate assigned to a set keeps its mate when that mate is assigned to no set or an excluded set
+			const bool firstMultiHitFiltered = extractingPars.filterMultiHitReads && compResFirstMate.allHits.size() > 1;
+			const bool secondMultiHitFiltered = extractingPars.filterMultiHitReads && compResSecondMate.allHits.size() > 1;
+			const bool firstWrites = !firstMultiHitFiltered && writesOriginal(compResFirstMate.winnerSet, extractingPars);
+			const bool secondWrites = !secondMultiHitFiltered && writesOriginal(compResSecondMate.winnerSet, extractingPars);
+			if (firstWrites && !secondMultiHitFiltered && canJoinMate(compResSecondMate.winnerSet, extractingPars)) {
+				seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compResFirstMate.winnerSet, true), *original);
+			} else if (secondWrites && !firstMultiHitFiltered && canJoinMate(compResFirstMate.winnerSet, extractingPars)) {
+				seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compResSecondMate.winnerSet, true), *original);
+			} else {
+				if (firstWrites) {
+					seqInfo firstMate = original->seqBase_;
+					firstMate.name_.append("_firstMate");
+					seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compResFirstMate.winnerSet, false), firstMate);
+				}
+				if (secondWrites) {
+					seqInfo secondMate = mateAsSequenced(*original);
+					secondMate.name_.append("_secondMate");
+					seqOut.openWrite(ProcessReadForExtractingPars::originalOrientationOutName(compResSecondMate.winnerSet, false), secondMate);
+				}
+			}
+		}
 		pseq.seqBase_.name_.append("_firstMate");
 		if (extractingPars.filterMultiHitReads && compResFirstMate.allHits.size() > 1) {
 			++counts.multiHitReadCounts[njh::conToStr(compResFirstMate.allHits, "::")];

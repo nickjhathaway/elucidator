@@ -77,6 +77,11 @@ class programWrappersAssembleOnPathWeaverRunner : public njh::progutils::Program
 	static int runMIRAOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 	static int runFermiLiteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 	static int runMHM2OnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runSkesaOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runSauteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runHaploflowOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runCliqueSNVOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
+	static int runPenguinOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands);
 
 
 

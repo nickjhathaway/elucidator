@@ -9,6 +9,7 @@
 
 #include <njhseq/objects/seqObjects/seqKmers.h>
 #include <njhseq/readVectorManipulation/readVectorHelpers/readVecTrimmer.hpp>
+#include <njhseq/objects/dataContainers/tables/TableReader.hpp>
 #include <TwoBit.h>
 
 #include <fcntl.h>
@@ -248,6 +249,10 @@ std::vector<seqInfo> readContigs(const bfs::path & fnp, bool includeWhiteSpaceIn
 		ss << __PRETTY_FUNCTION__ << ", error " << fnp << " doesn't exist, the assembler made no contigs" << "\n";
 		throw std::runtime_error{ss.str()};
 	}
+	if(bfs::is_empty(fnp)){
+		// the assembler ran but wrote no contigs (e.g. none passed its minimum length)
+		return {};
+	}
 	auto opts = njh::endsWith(fnp.string(), ".fastq") || njh::endsWith(fnp.string(), ".fq") ?
 			SeqIOOptions::genFastqIn(fnp) : SeqIOOptions::genFastaIn(fnp);
 	opts.includeWhiteSpaceInName_ = includeWhiteSpaceInName;
@@ -329,11 +334,15 @@ struct ProcessedContigs {
  * The same steps runMegahitOnPathWeaverRegions did, so every assembler's contigs are handled alike. Contigs are
  * renamed ctg<n> while being processed (so their coverage can be found again after re-orienting and trimming) and get
  * their assembler name back in the meta data.
+ *
+ * @param trimToRef trim each contig to the reference; when false (a gene family, whose members in other strains differ
+ * too much from the references to trim to) contigs are only re-oriented, kept whole and marked as not trimmed
  */
 ProcessedContigs processContigs(const AssembledContigs & assembled,
 		const RefSeqsWithKmers & refSeqs,
 		const AssemblerRegionInput & input,
-		uint32_t reOrientingKmerLength){
+		uint32_t reOrientingKmerLength,
+		bool trimToRef = true){
 	ProcessedContigs ret;
 	const auto & contigs = assembled.contigs_;
 	if(!assembled.coverage_.empty() && assembled.coverage_.size() != contigs.size()){
@@ -411,7 +420,13 @@ ProcessedContigs processContigs(const AssembledContigs & assembled,
 	std::vector<double> finalSeqsRefKmerSimilarity;
 	std::unordered_map<std::string, uint32_t> finalSeqCounts;
 	for(const auto & seq : contigsKmerReads){
-		auto trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
+		std::vector<seqInfo> trimmed;
+		if(trimToRef){
+			trimmed = readVecTrimmer::trimSeqToRefByGlobalAlnBestNoOverlapIncludeRevComp(seq, refSeqs.refSeqs_, refSeqs.revComp_refSeqs_, refSeqs.refSeqsKmerInfos_, refSeqs.revComp_refSeqsKInfos_, alignerObj, false);
+		}else{
+			trimmed.emplace_back(seq->seqBase_);
+			trimmed.back().on_ = false;
+		}
 		for(auto & trimmedSeq : trimmed){
 			//the trim aligns every contig end to end to the reference with free end gaps, so a contig from outside the
 			//region still comes back trimmed to the region's length; drop those, they share few k-mers with the reference
@@ -557,6 +572,136 @@ std::string oneLine(std::string message){
 	return message;
 }
 
+/**@brief one OutputSet per adapter output, with final/ and partial/ made and their files opened; the first output
+ * is mainDirectory itself, the others are made (replaced if overWriteDir) next to it */
+std::vector<std::unique_ptr<OutputSet>> makeOutputSets(const OtherAssemblerAdapter & adapter, const bfs::path & mainDirectory, bool overWriteDir){
+	const auto outputNames = adapter.outputNames();
+	std::vector<std::unique_ptr<OutputSet>> outputs;
+	for(uint32_t outPos = 0; outPos < outputNames.size(); ++outPos){
+		auto out = std::make_unique<OutputSet>();
+		out->name_ = outputNames[outPos];
+		out->dir_ = adapter.outputDirectory(outPos, mainDirectory);
+		if(outPos > 0){
+			if(bfs::exists(out->dir_)){
+				if(!overWriteDir){
+					std::stringstream ss;
+					ss << __PRETTY_FUNCTION__ << ", error " << out->dir_ << " already exists, use --overWriteDir to overwrite" << "\n";
+					throw std::runtime_error{ss.str()};
+				}
+				auto removal = njh::files::rmDirForceRetry(out->dir_);
+				if(!removal.removed_){
+					std::stringstream ss;
+					ss << __PRETTY_FUNCTION__ << ", error couldn't remove " << out->dir_ << ", " << njh::conToStr(removal.failures_, " | ") << "\n";
+					throw std::runtime_error{ss.str()};
+				}
+			}
+			njh::files::makeDirP(njh::files::MkdirPar(out->dir_));
+		}
+		out->finalDir_ = njh::files::makeDir(out->dir_, njh::files::MkdirPar("final"));
+		out->partialDir_ = njh::files::makeDir(out->dir_, njh::files::MkdirPar("partial"));
+		out->finalWriter_ = std::make_unique<SeqOutput>(SeqIOOptions::genFastaOut(njh::files::make_path(out->finalDir_, "allFinal.fasta")));
+		out->partialWriter_ = std::make_unique<SeqOutput>(SeqIOOptions::genFastaOut(njh::files::make_path(out->partialDir_, "allPartial.fasta")));
+		out->finalWriter_->openOut();
+		out->partialWriter_->openOut();
+		out->contigsInfo_ = std::make_unique<OutputStream>(njh::files::make_path(out->finalDir_, "contigsInfo.tab.txt"));
+		(*out->contigsInfo_) << "regionUID\tsample\tcontig\tassemblerName\tlength\ttrimmedLength\tcoverage\tcount\ttrimStatus\trefKmerSimilarity\tpassedCutOffs" << std::endl;
+		outputs.emplace_back(std::move(out));
+	}
+	return outputs;
+}
+
+/**@brief write a region's processed contigs to final/ (success) or partial/ and its rows to contigsInfo.tab.txt */
+void recordProcessed(OutputSet & out, const std::string & regionUid, const std::string & sample,
+		const ProcessedContigs & processed, bool success, uint32_t uniqHaps){
+	std::lock_guard<std::mutex> lock(out.mut_);
+	if(success){
+		out.finalWriter_->write(processed.aboveCutOff_);
+	}else{
+		out.partialWriter_->write(processed.aboveCutOff_);
+	}
+	out.results_[regionUid] = RegionResult{success, success ? uniqHaps : 0};
+	for(const auto & row : processed.rows_){
+		(*out.contigsInfo_) << regionUid
+				<< "\t" << sample
+				<< "\t" << row.contig_
+				<< "\t" << row.assemblerName_
+				<< "\t" << row.length_
+				<< "\t" << row.trimmedLength_
+				<< "\t" << row.coverage_
+				<< "\t" << row.count_
+				<< "\t" << njh::boolToStr(row.trimStatus_)
+				<< "\t" << row.refKmerSimilarity_
+				<< "\t" << njh::boolToStr(row.passedCutOffs_) << "\n";
+	}
+}
+
+/**@brief close an output's fasta files and write its final/basicInfoPerRegion.tab.txt (one line per region of each
+ * region UID), final/coiCounts.tab.txt and final/exceptionsMessages.tab.txt */
+void finishOutputSet(OutputSet & out, const std::string & sample,
+		const std::set<std::string> & regionNames,
+		const std::unordered_map<std::string, std::vector<GenomicRegion>> & regionsByUid,
+		const std::unordered_map<std::string, RawRegionReads> & readsByUid){
+	uint32_t maxExtraFields = 0;
+	for(const auto & regions : regionsByUid){
+		for(const auto & p : regions.second){
+			maxExtraFields = std::max<uint32_t>(maxExtraFields, p.genBedRecordCore().extraFields_.size());
+		}
+	}
+	out.finalWriter_->closeOut();
+	out.partialWriter_->closeOut();
+	out.contigsInfo_->flush();
+	out.contigsInfo_.reset();
+
+	OutputStream basicInfo(njh::files::make_path(out.finalDir_, "basicInfoPerRegion.tab.txt"));
+	basicInfo << "#chrom\tstart\tend\tname\tlength\tstrand\tsuccess\tuniqHaps\treadTotal\treadTotalUsed\ttotalPairedReads\tsample"
+						<< "\treadsInRegion\tperBaseCoverage\tsubSampleFrac\tduplicatesKept\tinsertSize";
+	for(uint32_t t = 0; t < maxExtraFields; ++t){
+		basicInfo << "\textraField" << t;
+	}
+	basicInfo << "\n";
+	std::map<uint32_t, uint32_t> coiCounts;
+	for(const auto & regionUid : regionNames){
+		RegionResult result;
+		if(njh::in(regionUid, out.results_)){
+			result = out.results_[regionUid];
+		}
+		++coiCounts[result.uniqHaps_];
+		RawRegionReads reads;
+		if(njh::in(regionUid, readsByUid)){
+			reads = readsByUid.at(regionUid);
+		}
+		for(const auto & region : njh::mapAt(regionsByUid, regionUid)){
+			auto bedOut = region.genBedRecordCore();
+			basicInfo << bedOut.toDelimStr()
+								<< "\t" << njh::boolToStr(result.success_)
+								<< "\t" << result.uniqHaps_
+								<< "\t" << reads.totalReads()
+								<< "\t" << reads.totalReads()
+								<< "\t" << reads.pairs_
+								<< "\t" << sample
+								<< "\t" << reads.pairsInRegion_ + reads.singlesInRegion_
+								<< "\t" << reads.perBaseCoverage_
+								<< "\t" << reads.subSampleFrac_
+								<< "\t" << reads.duplicates_
+								<< "\t" << reads.insertSizeMedian_;
+			for(const auto & extra : bedOut.extraFields_){
+				basicInfo << "\t" << extra;
+			}
+			basicInfo << "\n";
+		}
+	}
+	OutputStream coiOut(njh::files::make_path(out.finalDir_, "coiCounts.tab.txt"));
+	coiOut << "coi\tcount" << std::endl;
+	for(const auto & count : coiCounts){
+		coiOut << count.first << "\t" << count.second << std::endl;
+	}
+	OutputStream exceptionsOut(njh::files::make_path(out.finalDir_, "exceptionsMessages.tab.txt"));
+	exceptionsOut << "regionUID\tmessage" << std::endl;
+	for(const auto & err : out.errors_){
+		exceptionsOut << err.first << "\t" << err.second << std::endl;
+	}
+}
+
 } // namespace
 
 int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, OtherAssemblerAdapter & adapter){
@@ -610,38 +755,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 	njh::concurrent::LockableQueue<std::string> regionsQueue(regionNames);
 
 	//one set of final files per output
-	const auto outputNames = adapter.outputNames();
-	std::vector<std::unique_ptr<OutputSet>> outputs;
-	for(uint32_t outPos = 0; outPos < outputNames.size(); ++outPos){
-		auto out = std::make_unique<OutputSet>();
-		out->name_ = outputNames[outPos];
-		out->dir_ = adapter.outputDirectory(outPos, setUp.pars_.directoryName_);
-		if(outPos > 0){
-			if(bfs::exists(out->dir_)){
-				if(!setUp.pars_.overWriteDir_){
-					std::stringstream ss;
-					ss << __PRETTY_FUNCTION__ << ", error " << out->dir_ << " already exists, use --overWriteDir to overwrite" << "\n";
-					throw std::runtime_error{ss.str()};
-				}
-				auto removal = njh::files::rmDirForceRetry(out->dir_);
-				if(!removal.removed_){
-					std::stringstream ss;
-					ss << __PRETTY_FUNCTION__ << ", error couldn't remove " << out->dir_ << ", " << njh::conToStr(removal.failures_, " | ") << "\n";
-					throw std::runtime_error{ss.str()};
-				}
-			}
-			njh::files::makeDirP(njh::files::MkdirPar(out->dir_));
-		}
-		out->finalDir_ = njh::files::makeDir(out->dir_, njh::files::MkdirPar("final"));
-		out->partialDir_ = njh::files::makeDir(out->dir_, njh::files::MkdirPar("partial"));
-		out->finalWriter_ = std::make_unique<SeqOutput>(SeqIOOptions::genFastaOut(njh::files::make_path(out->finalDir_, "allFinal.fasta")));
-		out->partialWriter_ = std::make_unique<SeqOutput>(SeqIOOptions::genFastaOut(njh::files::make_path(out->partialDir_, "allPartial.fasta")));
-		out->finalWriter_->openOut();
-		out->partialWriter_->openOut();
-		out->contigsInfo_ = std::make_unique<OutputStream>(njh::files::make_path(out->finalDir_, "contigsInfo.tab.txt"));
-		(*out->contigsInfo_) << "regionUID\tsample\tcontig\tassemblerName\tlength\ttrimmedLength\tcoverage\tcount\ttrimStatus\trefKmerSimilarity\tpassedCutOffs" << std::endl;
-		outputs.emplace_back(std::move(out));
-	}
+	auto outputs = makeOutputSets(adapter, setUp.pars_.directoryName_, setUp.pars_.overWriteDir_);
 
 	std::unordered_map<std::string, RawRegionReads> readsByUid;
 	std::mutex readsByUidMut;
@@ -750,26 +864,7 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 					try {
 						auto processed = processContigs(assembled[outPos], refSeqs, input, reOrientingKmerLength);
 						const bool success = processed.allPassTrim_ && !processed.aboveCutOff_.empty();
-						std::lock_guard<std::mutex> lock(out.mut_);
-						if(success){
-							out.finalWriter_->write(processed.aboveCutOff_);
-						}else{
-							out.partialWriter_->write(processed.aboveCutOff_);
-						}
-						out.results_[regionUid] = RegionResult{success, success ? processed.uniqHaps_ : 0};
-						for(const auto & row : processed.rows_){
-							(*out.contigsInfo_) << regionUid
-									<< "\t" << sample
-									<< "\t" << row.contig_
-									<< "\t" << row.assemblerName_
-									<< "\t" << row.length_
-									<< "\t" << row.trimmedLength_
-									<< "\t" << row.coverage_
-									<< "\t" << row.count_
-									<< "\t" << njh::boolToStr(row.trimStatus_)
-									<< "\t" << row.refKmerSimilarity_
-									<< "\t" << njh::boolToStr(row.passedCutOffs_) << "\n";
-						}
+						recordProcessed(out, regionUid, sample, processed, success, processed.uniqHaps_);
 					} catch (std::exception & e) {
 						out.addError(regionUid, oneLine(e.what()));
 					}
@@ -796,66 +891,8 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 
 	njh::concurrent::runVoidFunctionThreaded(runOnRegions, numThreads);
 
-	uint32_t maxExtraFields = 0;
-	for(const auto & p : inputRegions){
-		auto bedOut = p.genBedRecordCore();
-		maxExtraFields = std::max<uint32_t>(maxExtraFields, bedOut.extraFields_.size());
-	}
-	for(auto & outPtr : outputs){
-		auto & out = *outPtr;
-		out.finalWriter_->closeOut();
-		out.partialWriter_->closeOut();
-		out.contigsInfo_->flush();
-		out.contigsInfo_.reset();
-
-		OutputStream basicInfo(njh::files::make_path(out.finalDir_, "basicInfoPerRegion.tab.txt"));
-		basicInfo << "#chrom\tstart\tend\tname\tlength\tstrand\tsuccess\tuniqHaps\treadTotal\treadTotalUsed\ttotalPairedReads\tsample"
-							<< "\treadsInRegion\tperBaseCoverage\tsubSampleFrac\tduplicatesKept\tinsertSize";
-		for(uint32_t t = 0; t < maxExtraFields; ++t){
-			basicInfo << "\textraField" << t;
-		}
-		basicInfo << "\n";
-		std::map<uint32_t, uint32_t> coiCounts;
-		for(const auto & regionUid : regionNames){
-			RegionResult result;
-			if(njh::in(regionUid, out.results_)){
-				result = out.results_[regionUid];
-			}
-			++coiCounts[result.uniqHaps_];
-			RawRegionReads reads;
-			if(njh::in(regionUid, readsByUid)){
-				reads = readsByUid[regionUid];
-			}
-			for(const auto & region : njh::mapAt(regionsByUid, regionUid)){
-				auto bedOut = region.genBedRecordCore();
-				basicInfo << bedOut.toDelimStr()
-									<< "\t" << njh::boolToStr(result.success_)
-									<< "\t" << result.uniqHaps_
-									<< "\t" << reads.totalReads()
-									<< "\t" << reads.totalReads()
-									<< "\t" << reads.pairs_
-									<< "\t" << sample
-									<< "\t" << reads.pairsInRegion_ + reads.singlesInRegion_
-									<< "\t" << reads.perBaseCoverage_
-									<< "\t" << reads.subSampleFrac_
-									<< "\t" << reads.duplicates_
-									<< "\t" << reads.insertSizeMedian_;
-				for(const auto & extra : bedOut.extraFields_){
-					basicInfo << "\t" << extra;
-				}
-				basicInfo << "\n";
-			}
-		}
-		OutputStream coiOut(njh::files::make_path(out.finalDir_, "coiCounts.tab.txt"));
-		coiOut << "coi\tcount" << std::endl;
-		for(const auto & count : coiCounts){
-			coiOut << count.first << "\t" << count.second << std::endl;
-		}
-		OutputStream exceptionsOut(njh::files::make_path(out.finalDir_, "exceptionsMessages.tab.txt"));
-		exceptionsOut << "regionUID\tmessage" << std::endl;
-		for(const auto & err : out.errors_){
-			exceptionsOut << err.first << "\t" << err.second << std::endl;
-		}
+	for(auto & out : outputs){
+		finishOutputSet(*out, sample, regionNames, regionsByUid, readsByUid);
 	}
 	//the region working directories are inside the main output directory and have been removed one by one, nothing else is left over
 	//these regions would otherwise look like they just didn't assemble, so fail to let the sample be run again
@@ -863,6 +900,430 @@ int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, Ot
 		std::cerr << adapter.name() << " error, failed to read " << bamReadFailures << " of " << regionNames.size() << " regions from "
 				<< bamFnp.string() << ", see exceptionsMessages.tab.txt" << std::endl;
 		return 1;
+	}
+	return 0;
+}
+
+
+namespace {
+
+/**@brief Read the table of k-mer sets and the BED of regions each was built from, the tab separated file with the
+ * columns set and bed that elucidator findUniqKmersFromGenomeSubRegionsMultiple takes. Each region's name is changed
+ * to its set's name, the name the set's results are reported under.
+ */
+std::map<std::string, std::vector<GenomicRegion>> readSetRegions(const bfs::path & setRegionsFnp, bool verbose){
+	std::map<std::string, std::vector<GenomicRegion>> ret;
+	TableReader reader(TableIOOpts::genTabFileIn(setRegionsFnp, true));
+	const auto setPos = reader.header_.getColPos("set");
+	const auto bedPos = reader.header_.getColPos("bed");
+	VecStr row;
+	while(reader.getNextRow(row)){
+		const auto & setName = row[setPos];
+		if(njh::in(setName, ret)){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error set " << setName << " is in " << setRegionsFnp << " more than once" << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		auto regions = gatherRegions(row[bedPos], "", verbose);
+		if(regions.empty()){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error set " << setName << "'s bed " << row[bedPos] << " has no regions" << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		sortGRegionsByStart(regions);
+		for(auto & region : regions){
+			region.uid_ = setName;
+		}
+		ret[setName] = regions;
+	}
+	return ret;
+}
+
+/**@brief Where a set's reads are in the extraction's output, a path is empty when the file isn't there */
+struct KmerSetReadFiles {
+	bfs::path pairedR1_;
+	bfs::path pairedR2_;
+	bfs::path singles_;
+	[[nodiscard]] bool any() const { return !pairedR1_.empty() || !singles_.empty(); }
+};
+
+KmerSetReadFiles findKmerSetReads(const bfs::path & readsDir, const std::string & setName){
+	KmerSetReadFiles ret;
+	const auto r1 = njh::files::make_path(readsDir, setName + "_R1.fastq.gz");
+	const auto r2 = njh::files::make_path(readsDir, setName + "_R2.fastq.gz");
+	const auto singles = njh::files::make_path(readsDir, setName + ".fastq.gz");
+	if(bfs::exists(r1)){
+		if(!bfs::exists(r2)){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error found " << r1 << " but not its mate file " << r2 << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		ret.pairedR1_ = r1;
+		ret.pairedR2_ = r2;
+	}
+	if(bfs::exists(singles)){
+		ret.singles_ = singles;
+	}
+	return ret;
+}
+
+std::vector<seqInfo> readAllFastqGz(const bfs::path & fnp){
+	SeqInput reader(SeqIOOptions::genFastqInGz(fnp));
+	return reader.readAllReads<seqInfo>();
+}
+
+/**@brief Write a set's reads into its working directory as plain fastq for the assembler, see RawRegionReads.
+ *
+ * The extraction's reads are used as they are (as sequenced, when they come from --writeOriginalOrientation). The
+ * per base coverage is the reads' bases over the summed length of the set's regions, and a set deeper than
+ * pars.maxPerBaseCoverage_ is sub-sampled by pair, the same as a region's reads from a BAM.
+ */
+RawRegionReads writeKmerSetReads(const KmerSetReadFiles & files, uint64_t regionsLength,
+		const bfs::path & outPrefix, const RawRegionReadsPars & pars){
+	RawRegionReads ret;
+	std::vector<seqInfo> r1s;
+	std::vector<seqInfo> r2s;
+	std::vector<seqInfo> singles;
+	if(!files.pairedR1_.empty()){
+		r1s = readAllFastqGz(files.pairedR1_);
+		r2s = readAllFastqGz(files.pairedR2_);
+		if(r1s.size() != r2s.size()){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error " << files.pairedR1_ << " has " << r1s.size() << " reads but " << files.pairedR2_ << " has " << r2s.size() << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+	}
+	if(!files.singles_.empty()){
+		singles = readAllFastqGz(files.singles_);
+	}
+	ret.pairsInRegion_ = r1s.size();
+	ret.singlesInRegion_ = singles.size();
+	uint64_t bases = 0;
+	for(const auto & reads : {&r1s, &r2s, &singles}){
+		for(const auto & read : *reads){
+			bases += len(read);
+		}
+	}
+	ret.perBaseCoverage_ = regionsLength > 0 ? static_cast<double>(bases) / static_cast<double>(regionsLength) : 0;
+	if(pars.maxPerBaseCoverage_ > 0 && ret.perBaseCoverage_ > pars.maxPerBaseCoverage_){
+		ret.subSampleFrac_ = pars.maxPerBaseCoverage_ / ret.perBaseCoverage_;
+	}
+	std::mt19937_64 gen(pars.subSampleSeed_);
+	std::uniform_real_distribution<double> dist(0.0, 1.0);
+	auto keep = [&ret, &gen, &dist](){
+		if(ret.subSampleFrac_ >= 1){
+			return true;
+		}
+		return dist(gen) < ret.subSampleFrac_;
+	};
+	std::vector<uint32_t> readLens;
+	const bfs::path r1Fnp = njh::files::make_path(outPrefix.string() + "_R1.fastq");
+	const bfs::path r2Fnp = njh::files::make_path(outPrefix.string() + "_R2.fastq");
+	const bfs::path singlesFnp = njh::files::make_path(outPrefix.string() + ".fastq");
+	{
+		SeqOutput r1Writer(SeqIOOptions::genFastqOut(r1Fnp));
+		SeqOutput r2Writer(SeqIOOptions::genFastqOut(r2Fnp));
+		SeqOutput singlesWriter(SeqIOOptions::genFastqOut(singlesFnp));
+		for(size_t pos = 0; pos < r1s.size(); ++pos){
+			if(!keep()){
+				continue;
+			}
+			r1Writer.openWrite(r1s[pos]);
+			r2Writer.openWrite(r2s[pos]);
+			readLens.emplace_back(len(r1s[pos]));
+			readLens.emplace_back(len(r2s[pos]));
+			++ret.pairs_;
+		}
+		for(const auto & single : singles){
+			if(!keep()){
+				continue;
+			}
+			singlesWriter.openWrite(single);
+			readLens.emplace_back(len(single));
+			++ret.singles_;
+		}
+		r1Writer.closeOut();
+		r2Writer.closeOut();
+		singlesWriter.closeOut();
+	}
+	if(ret.pairs_ > 0){
+		ret.pairedR1_ = r1Fnp;
+		ret.pairedR2_ = r2Fnp;
+	}
+	if(ret.singles_ > 0){
+		ret.singlesFnp_ = singlesFnp;
+	}
+	if(!readLens.empty()){
+		ret.medianReadLength_ = vectorMedianRef(readLens);
+	}
+	return ret;
+}
+
+/**@brief The insert size of the sample's pairs that map in a set's regions: first mates of pairs mapped facing each
+ * other on one chromosome, with at least pars.insertSizeMinMapQuality_ mapping quality and an insert size no larger
+ * than pars.insertSizeHardCutOff_. Returns {median, standard deviation}, {0, 0} when there are none.
+ */
+std::pair<uint32_t, double> insertSizeInRegions(BamReader & bReader, const std::vector<GenomicRegion> & regions, const RawRegionReadsPars & pars){
+	std::vector<uint32_t> insertSizes;
+	std::unordered_set<std::string> seen;
+	for(const auto & region : regions){
+		setBamFileRegionThrow(bReader, region);
+		BamAlignment aln;
+		while(bReader.GetNextAlignment(aln)){
+			if(!aln.IsPrimaryAlignment() || !aln.IsPaired() || !aln.IsFirstMate() || !aln.IsMapped() || !aln.IsMateMapped() ||
+				 aln.RefID != aln.MateRefID || aln.IsReverseStrand() == aln.IsMateReverseStrand() ||
+				 aln.MapQuality < pars.insertSizeMinMapQuality_){
+				continue;
+			}
+			const auto insertSize = static_cast<uint32_t>(std::abs(aln.InsertSize));
+			if(insertSize > 0 && insertSize <= pars.insertSizeHardCutOff_){
+				if(seen.emplace(aln.Name).second){
+					insertSizes.emplace_back(insertSize);
+				}
+			}
+		}
+	}
+	if(insertSizes.empty()){
+		return {0, 0};
+	}
+	return {static_cast<uint32_t>(vectorMedianRef(insertSizes)), vectorStandardDeviationPop(insertSizes)};
+}
+
+} // namespace
+
+int runOtherAssemblerOnKmerSets(const njh::progutils::CmdArgs & inputCommands, OtherAssemblerAdapter & adapter){
+	bfs::path kmerExtractionDir = "";
+	bfs::path readsSubDir = "finalExtraction/originalOrientation";
+	bfs::path setRegionsFnp = "";
+	bfs::path twoBitFnp = "";
+	bfs::path bamFnp = "";
+	std::string sample;
+	VecStr sets;
+	VecStr trimSets;
+	VecStr noTrimSets;
+	RawRegionReadsPars readPars;
+	uint32_t insertSize = 0;
+	double insertSizeSD = 0;
+	uint32_t reOrientingKmerLength = 9;
+	uint32_t minFinalLength = 40;
+	double minRefKmerSimilarity = 0.40;
+	double minUntrimmedRefKmerSimilarity = 0;
+	uint32_t numThreads = 1;
+	bool keepTemporaryFiles = false;
+
+	seqSetUp setUp(inputCommands);
+	setUp.processDebug();
+	setUp.processVerbose();
+	setUp.description_ = njh::pasteAsStr("Run ", adapter.name(), " on each set's reads from elucidator extractByCountingUniqKmersFromSets "
+			"(by default the reads as sequenced, from its --writeOriginalOrientation output) and write the contigs in the form PathWeaver's results are in, so they can be compared. "
+			"A set built from one region (a single gene) has its contigs trimmed to that region, a set built from several (a gene family) has them kept whole");
+	setUp.setOption(kmerExtractionDir, "--kmerExtractionDir", "The sample's extractByCountingUniqKmersFromSets output directory", true);
+	setUp.setOption(readsSubDir, "--readsSubDir", "Where in --kmerExtractionDir the sets' reads are, <set>_R1.fastq.gz, <set>_R2.fastq.gz and <set>.fastq.gz; finalExtraction has the reads in their set's orientation, which puts a pair on the minus strand out facing away from each other");
+	setUp.setOption(setRegionsFnp, "--setRegions", "The k-mer sets and the bed of regions each was built from, a tab separated file with the columns set and bed (what findUniqKmersFromGenomeSubRegionsMultiple takes); the regions' sequences are what contigs are oriented and trimmed to", true);
+	setUp.setOption(twoBitFnp, "--genomeTwoBit,--twobitFnp", "The genome's 2bit file, the regions' sequences are cut from it", true);
+	setUp.setOption(sample, "--sample", "sample name", true);
+	setUp.setOption(sets, "--sets", "Only assemble these sets, default every set in --setRegions (a set with no reads is reported as failed)");
+	setUp.setOption(trimSets, "--trimSets", "Trim these sets' contigs to their regions even when built from several regions");
+	setUp.setOption(noTrimSets, "--noTrimSets", "Keep these sets' contigs whole even when built from one region");
+	setUp.setOption(bamFnp, "--bam", "The sample's indexed BAM, to get each set's insert size from the pairs mapped in its regions (PRICE needs one; Polyte, Velvet and MetaVelvet use it)");
+	setUp.setOption(insertSize, "--insertSize", "Insert size to give every set, used instead of --bam");
+	setUp.setOption(insertSizeSD, "--insertSizeSD", "Insert size standard deviation to go with --insertSize");
+	setUp.setOption(numThreads, "--numThreads", "number of sets to run at once");
+	setUp.setOption(readPars.expandRegionBy_, "--expandRefBy", "Expand each region's sequence by this much on each side for reference-guided tools (SAUTE, CliqueSNV)");
+	setUp.setOption(readPars.maxPerBaseCoverage_, "--maxPerBaseCoverage", "Sub-sample a set (by pair) when its reads' bases over its regions' length is above this, the same cap PathWeaver uses; 0 to never sub-sample");
+	setUp.setOption(readPars.subSampleSeed_, "--subSampleSeed", "Seed for picking the reads when sub-sampling");
+	setUp.setOption(readPars.insertSizeMinMapQuality_, "--insertSizeMinMapQuality", "With --bam, pairs used for the insert size need at least this mapping quality");
+	setUp.setOption(minFinalLength, "--minFinalLength", "min Final Length, contigs shorter than this (after trimming) are dropped");
+	setUp.setOption(minRefKmerSimilarity, "--minRefKmerSimilarity", "trimmed contigs whose 7-mer similarity to the set's regions is below this are dropped, they're from outside the regions; 0 keeps every contig");
+	setUp.setOption(minUntrimmedRefKmerSimilarity, "--minUntrimmedRefKmerSimilarity", "the same for the sets whose contigs are kept whole, 0 (the default) keeps every contig");
+	setUp.setOption(reOrientingKmerLength, "--reOrientingKmerLength", "re-orienting K-mer Length");
+	setUp.setOption(keepTemporaryFiles, "--keepTemporaryFiles", "Keep each set's reads and assembler output, by default they're deleted once the set is done");
+	adapter.setOptions(setUp);
+	setUp.processDirectoryOutputName(njh::pasteAsStr(sample, "_", adapter.name(), "_kmerSets_TODAY"), true);
+	setUp.finishSetUp(std::cout);
+	setUp.startARunLog(setUp.pars_.directoryName_);
+	adapter.requirePrograms();
+	if(!bamFnp.empty()){
+		if(insertSize > 0){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error give --bam or --insertSize, not both" << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		checkBamFilesForIndexesAndAbilityToOpen(std::vector<bfs::path>{bamFnp});
+	}
+	const auto readsDir = njh::files::make_path(kmerExtractionDir, readsSubDir);
+	if(!bfs::exists(readsDir)){
+		std::stringstream ss;
+		ss << __PRETTY_FUNCTION__ << ", error " << readsDir << " doesn't exist" << "\n";
+		throw std::runtime_error{ss.str()};
+	}
+
+	auto allSetRegions = readSetRegions(setRegionsFnp, setUp.pars_.verbose_);
+	if(sets.empty()){
+		sets = njh::getVecOfMapKeys(allSetRegions);
+	}
+	std::unordered_map<std::string, std::vector<GenomicRegion>> regionsByUid;
+	std::set<std::string> regionNames;
+	std::unordered_map<std::string, bool> trimSet;
+	{
+		VecStr missing;
+		VecStr named = sets;
+		addOtherVec(named, trimSets);
+		addOtherVec(named, noTrimSets);
+		for(const auto & set : named){
+			if(!njh::in(set, allSetRegions)){
+				missing.emplace_back(set);
+			}
+		}
+		if(!missing.empty()){
+			std::stringstream ss;
+			ss << __PRETTY_FUNCTION__ << ", error these sets aren't in " << setRegionsFnp << ": " << njh::conToStr(missing, ",") << "\n";
+			throw std::runtime_error{ss.str()};
+		}
+		for(const auto & set : trimSets){
+			if(njh::in(set, noTrimSets)){
+				std::stringstream ss;
+				ss << __PRETTY_FUNCTION__ << ", error set " << set << " is in both --trimSets and --noTrimSets" << "\n";
+				throw std::runtime_error{ss.str()};
+			}
+		}
+	}
+	for(const auto & set : sets){
+		regionNames.emplace(set);
+		regionsByUid[set] = allSetRegions.at(set);
+		trimSet[set] = njh::in(set, trimSets) || (!njh::in(set, noTrimSets) && 1 == allSetRegions.at(set).size());
+	}
+	njh::concurrent::LockableQueue<std::string> setsQueue(regionNames);
+
+	auto outputs = makeOutputSets(adapter, setUp.pars_.directoryName_, setUp.pars_.overWriteDir_);
+	{
+		OutputStream setsOut(njh::files::make_path(setUp.pars_.directoryName_, "setsTrimmed.tab.txt"));
+		setsOut << "set\tregions\ttrimmedToRegions" << std::endl;
+		for(const auto & set : regionNames){
+			setsOut << set << "\t" << regionsByUid.at(set).size() << "\t" << njh::boolToStr(trimSet.at(set)) << std::endl;
+		}
+	}
+
+	std::unordered_map<std::string, RawRegionReads> readsByUid;
+	std::mutex readsByUidMut;
+	const auto chromLens = TwoBit::TwoBitFile(twoBitFnp).getSeqLens();
+
+	std::function<void()> runOnSets = [&](){
+		TwoBit::TwoBitFile tReader(twoBitFnp);
+		std::unique_ptr<BamReader> bReader;
+		if(!bamFnp.empty()){
+			bReader = std::make_unique<BamReader>();
+			bReader->Open(bamFnp.string());
+			checkBamOpenThrow(*bReader, bamFnp);
+			loadBamIndexThrow(*bReader, __PRETTY_FUNCTION__);
+		}
+		std::string set;
+		while(setsQueue.getVal(set)){
+			const auto & regions = regionsByUid.at(set);
+			const bool trim = trimSet.at(set);
+			const auto workDir = njh::files::make_path(setUp.pars_.directoryName_, set);
+			try {
+				njh::files::makeDirP(njh::files::MkdirPar{workDir, true});
+				AssemblerRegionInput input;
+				input.regionUid_ = set;
+				input.sample_ = sample;
+				input.workDir_ = workDir;
+				input.minFinalLength_ = minFinalLength;
+				input.minRefKmerSimilarity_ = trim ? minRefKmerSimilarity : minUntrimmedRefKmerSimilarity;
+				//a family's contigs aren't trimmed, so its members' lengths aren't a lower bound for them
+				input.minRegionLen_ = trim ? std::numeric_limits<uint32_t>::max() : 0;
+				uint64_t regionsLength = 0;
+				for(const auto & region : regions){
+					regionsLength += region.getLen();
+					if(trim){
+						input.minRegionLen_ = std::min<uint32_t>(input.minRegionLen_, region.getLen());
+					}
+				}
+				const auto files = findKmerSetReads(readsDir, set);
+				if(!files.any()){
+					throw std::runtime_error{"no reads extracted for set"};
+				}
+				input.reads_ = writeKmerSetReads(files, regionsLength, njh::files::make_path(workDir, "reads"), readPars);
+				if(nullptr != bReader){
+					auto insert = insertSizeInRegions(*bReader, regions, readPars);
+					input.reads_.insertSizeMedian_ = insert.first;
+					input.reads_.insertSizeSD_ = insert.second;
+				}else{
+					input.reads_.insertSizeMedian_ = insertSize;
+					input.reads_.insertSizeSD_ = insertSizeSD;
+				}
+				{
+					std::lock_guard<std::mutex> lock(readsByUidMut);
+					readsByUid[set] = input.reads_;
+				}
+				if(0 == input.reads_.totalReads()){
+					throw std::runtime_error{"no reads extracted for set"};
+				}
+				//the set's regions' sequences, the contigs are oriented (and trimmed, when trim) to these
+				auto refFnp = njh::files::make_path(workDir, "allRefs.fasta");
+				auto expandedRefFnp = njh::files::make_path(workDir, "allRefsExpanded.fasta");
+				{
+					std::vector<seqInfo> refs;
+					std::vector<seqInfo> expandedRefs;
+					for(const auto & region : regions){
+						refs.emplace_back(region.extractSeq(tReader));
+						refs.back().name_ = region.createUidFromCoordsStrand();
+						auto expanded = region;
+						expanded.start_ = region.start_ > readPars.expandRegionBy_ ? region.start_ - readPars.expandRegionBy_ : 0;
+						expanded.end_ = std::min<size_t>(region.end_ + readPars.expandRegionBy_, njh::mapAt(chromLens, region.chrom_));
+						expandedRefs.emplace_back(expanded.extractSeq(tReader));
+						expandedRefs.back().name_ = region.createUidFromCoordsStrand();
+					}
+					readVec::handelLowerCaseBases(refs, "upper");
+					readVec::handelLowerCaseBases(expandedRefs, "upper");
+					SeqOutput::write(refs, SeqIOOptions::genFastaOut(refFnp));
+					SeqOutput::write(expandedRefs, SeqIOOptions::genFastaOut(expandedRefFnp));
+				}
+				input.refFnp_ = refFnp;
+				input.expandedRefFnp_ = expandedRefFnp;
+				RefSeqsWithKmers refSeqs(refFnp, reOrientingKmerLength);
+
+				auto assembled = adapter.run(input);
+				if(assembled.size() != outputs.size()){
+					std::stringstream ss;
+					ss << __PRETTY_FUNCTION__ << ", error " << adapter.name() << " returned " << assembled.size() << " outputs but should have returned " << outputs.size() << "\n";
+					throw std::runtime_error{ss.str()};
+				}
+				for(uint32_t outPos = 0; outPos < outputs.size(); ++outPos){
+					auto & out = *outputs[outPos];
+					if(!assembled[outPos].error_.empty()){
+						out.addError(set, oneLine(assembled[outPos].error_));
+						continue;
+					}
+					try {
+						auto processed = processContigs(assembled[outPos], refSeqs, input, reOrientingKmerLength, trim);
+						//a trimmed set succeeds when every contig spans its region, as a region does; an untrimmed set when
+						//it has any contig
+						const bool success = !processed.aboveCutOff_.empty() && (!trim || processed.allPassTrim_);
+						const uint32_t uniqHaps = trim ? processed.uniqHaps_ : static_cast<uint32_t>(processed.aboveCutOff_.size());
+						recordProcessed(out, set, sample, processed, success, uniqHaps);
+					} catch (std::exception & e) {
+						out.addError(set, oneLine(e.what()));
+					}
+				}
+			} catch (std::exception & e) {
+				for(auto & out : outputs){
+					out->addError(set, oneLine(e.what()));
+				}
+			}
+			if(!keepTemporaryFiles && bfs::exists(workDir)){
+				auto removal = njh::files::rmDirForceRetry(workDir);
+				if(!removal.removed_){
+					outputs.front()->addError(set, oneLine("cleanUpFailed: couldn't remove " + workDir.string() + ", " + njh::conToStr(removal.failures_, " | ")));
+				}
+			}
+		}
+	};
+
+	njh::concurrent::runVoidFunctionThreaded(runOnSets, numThreads);
+
+	for(auto & out : outputs){
+		finishOutputSet(*out, sample, regionNames, regionsByUid, readsByUid);
 	}
 	return 0;
 }

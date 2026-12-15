@@ -370,7 +370,7 @@ void extractPair(PairedRead & pseq,
 		UniqueKmerSetHelper::processReadForExtracting(pseq.seqBase_, uniqueKmersPerSet, extractingPars, seqOut, counts);
 	} else if (secondMatePassQcCheck) {
 		pseq.mateSeqBase_.name_.append("_secondMate");
-		UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars, seqOut, counts);
+		UniqueKmerSetHelper::processReadForExtracting(pseq.mateSeqBase_, uniqueKmersPerSet, extractingPars, seqOut, counts, true);
 	}
 }
 
@@ -712,6 +712,9 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 
 	setUp.setOption(extractingPars.doNotWriteUndetermined, "--doNotWriteUndetermined", "do Not Write Undetermined");
 	setUp.setOption(extractingPars.writeOutExclude, "--writeOutExclude", "write Out Excluded reads that match the excluded kmer sets");
+	bool writeOriginalOrientation = false;
+	setUp.setOption(writeOriginalOrientation, "--writeOriginalOrientation",
+									"Final extraction: also write each set's reads as they were sequenced (not reoriented to the set's strand, not strand-bias corrected) to finalExtraction/originalOrientation/, for assemblers that need pairs facing each other; there a pair is kept whole when one mate is assigned to a set and the other mate to no set or to an excluded set (--excludeSetNames, e.g. genomeRest)");
 
 	setUp.setOption(numThreads, "--numThreads", "numThreads");
 	setUp.processDirectoryOutputName(true);
@@ -1298,6 +1301,16 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 		}
 		finalSeqOut.addReader("undetermined-single", SeqIOOptions::genFastqOutGz(njh::files::make_path(finalExtractionDir, "undetermined")));
 		finalSeqOut.addReader("multihit-single", SeqIOOptions::genFastqOutGz(njh::files::make_path(finalExtractionDir, "multihit")));
+		if (writeOriginalOrientation) {
+			auto originalOrientationDir = njh::files::make_path(finalExtractionDir, "originalOrientation");
+			njh::files::makeDir(njh::files::MkdirPar{originalOrientationDir});
+			for (const auto & name : names) {
+				finalSeqOut.addReader(UniqueKmerSetHelper::ProcessReadForExtractingPars::originalOrientationOutName(name, true),
+															SeqIOOptions::genPairedOutGz(njh::files::make_path(originalOrientationDir, name)));
+				finalSeqOut.addReader(UniqueKmerSetHelper::ProcessReadForExtractingPars::originalOrientationOutName(name, false),
+															SeqIOOptions::genFastqOutGz(njh::files::make_path(originalOrientationDir, name)));
+			}
+		}
 
 		//setting final extraction cut offs
 		extractingPars.compPars.initialExcludeHardCountOff = extractingPars.compPars.finalHardCountOff;
@@ -1321,6 +1334,7 @@ int kmerSetExpRunner::extractByCountingUniqKmersFromSets(const njh::progutils::C
 			extractingPars.writeMultiHitSeparate = true;
 		}
 		extractingPars.compPars.pairsSeparate = finalExtractionPairsSeparate;
+		extractingPars.writeOriginalOrientation = writeOriginalOrientation;
 		processInputReads(input, numThreads, finalCounts,
 				[&](PairedRead & pseq, UniqueKmerSetHelper::ProcessReadForExtractingCounts & counts) {
 					extractPair(pseq, uniqueKmersPerSet, extractingPars, finalSeqOut, counts);

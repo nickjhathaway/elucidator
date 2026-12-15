@@ -109,6 +109,14 @@ public:
 
 		bool filterMultiHitReads = false;
 
+		//!@brief Also write every read assigned to a set as it was sequenced (not reoriented to the set's strand, not
+		//! strand-bias corrected) to the writers named by originalOrientationOutName(). There a pair is kept whole when one
+		//! mate is assigned to a set and the other mate to no set or to an excluded set (e.g. genomeRest, the gene's flank).
+		bool writeOriginalOrientation = false;
+		static std::string originalOrientationOutName(const std::string & setName, bool paired) {
+			return njh::pasteAsStr(setName, "-originalOrientation", paired ? "-paired" : "-single");
+		}
+
 		//!@brief Optional per-set strand-bias k-mer correctors. When present, a read is corrected
 		//! right after its winning set and orientation are determined (so it is already in set
 		//! orientation) and before it is written. Built by a prior collection pass over the same
@@ -214,10 +222,15 @@ public:
 																			 const ProcessReadForExtractingPars &extractingPars,
 																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
 
+	/**@brief Extract a single read
+	 * @param isSecondMate the read is the second mate of a pair read in with its mate reverse complemented, so as
+	 * sequenced it is the reverse complement of seq (only used for the original orientation output)
+	 */
 	static void processReadForExtracting(seqInfo &seq,
 																			 const std::unordered_map<std::string, std::unordered_set<uint64_t>> &uniqueKmersPerSet,
 																			 const ProcessReadForExtractingPars &extractingPars,
-																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts);
+																			 MultiSeqIO &seqOut, ProcessReadForExtractingCounts &counts,
+																			 bool isSecondMate = false);
 
 
 	/**@brief One k-mer -> the set or sets holding it, see njhseq::KmerSetInvertedIndex

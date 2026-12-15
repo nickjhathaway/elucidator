@@ -20,6 +20,8 @@
  *
  * There's nothing to keep from a PathWeaver run beforehand, the reads come from the BAM each time.
  *
+ * runOtherAssemblerOnKmerSets() does the same for the k-mer sets of a unique k-mer extraction, using the same adapters.
+ *
  */
 
 #include <njhcpp/progutils.h>
@@ -186,5 +188,23 @@ std::pair<std::vector<seqInfo>, std::vector<double>> breakUpContigsOnNs(const st
  * @return 0 on success
  */
 int runOtherAssemblerOnRegions(const njh::progutils::CmdArgs & inputCommands, OtherAssemblerAdapter & adapter);
+
+/**@brief The shared main for every run<Assembler>OnUniqueKmerExtraction command
+ *
+ * The same as runOtherAssemblerOnRegions() but each unit is a k-mer set of a sample's
+ * elucidator extractByCountingUniqKmersFromSets output instead of a BED region:
+ *   1) the set's reads are taken from the extraction (by default the --writeOriginalOrientation reads, as sequenced),
+ *      sub-sampled to --maxPerBaseCoverage over the set's regions
+ *   2) the set's regions (the BED the k-mer set was built from, --setRegions) are cut from the genome
+ *   3) the adapter assembles the reads
+ *   4) the contigs are re-oriented to the regions; a set built from one region (a single gene) has them trimmed to it,
+ *      as a region's are, a set built from several (a gene family) has them kept whole (--trimSets/--noTrimSets change this)
+ *   5) results go to final/ and partial/ in the same form as runOtherAssemblerOnRegions(), the set's name as the region name
+ *
+ * @param inputCommands the command line
+ * @param adapter the assembler to run
+ * @return 0 on success
+ */
+int runOtherAssemblerOnKmerSets(const njh::progutils::CmdArgs & inputCommands, OtherAssemblerAdapter & adapter);
 
 }  // namespace njhseq

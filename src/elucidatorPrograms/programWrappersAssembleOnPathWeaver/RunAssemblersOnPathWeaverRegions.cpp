@@ -853,11 +853,12 @@ public:
 	}
 };
 
-/**@brief The minimum contig length to ask an assembler for when none was given: the region's length (or --minFinalLength
- * if longer), since a shorter contig can't span the region. Tools whose own default is 200-500 would drop amplicon contigs.
+/**@brief The minimum contig length to ask an assembler for when none was given: --minFinalLength, so contigs that only
+ * partly cover a region are reported as other assemblers' are. Tools whose own default is 200-1000 would drop amplicon
+ * contigs and the partial contigs of longer regions.
  */
 uint32_t defaultMinContigLen(uint32_t given, const AssemblerRegionInput & input){
-	return given > 0 ? given : std::max(input.minFinalLength_, input.minRegionLen_);
+	return given > 0 ? given : input.minFinalLength_;
 }
 
 /**@brief SKESA (NCBI), contigs headers like "Contig_1_123.575" (the last field is the average k-mer count)
@@ -875,7 +876,7 @@ public:
 	[[nodiscard]] std::string name() const override { return "SKESA"; }
 	void setOptions(seqSetUp & setUp) override {
 		setUp.setOption(numThreads_, "--skesaNumThreads", "skesa --cores");
-		setUp.setOption(minContig_, "--skesaMinContig", "skesa --min_contig; 0 (default) uses the region's length (or --minFinalLength if longer), skesa's own default of 200 drops amplicon contigs");
+		setUp.setOption(minContig_, "--skesaMinContig", "skesa --min_contig; 0 (default) uses --minFinalLength, skesa's own default of 200 drops amplicon contigs");
 		setUp.setOption(vectorPercent_, "--skesaVectorPercent", "skesa --vector_percent; 1 (default) turns the vector filter off, which otherwise removes most k-mers of a targeted region");
 		setUp.setOption(extraOptions_, "--extraSkesaOptions", "extra skesa options");
 	}
@@ -982,7 +983,7 @@ public:
 	[[nodiscard]] std::string name() const override { return "Haploflow"; }
 	void setOptions(seqSetUp & setUp) override {
 		setUp.setOption(kmerLength_, "--haploflowKmer", "haploflow --k, odd");
-		setUp.setOption(filter_, "--haploflowFilter", "haploflow --filter (minimum contig length); 0 (default) uses the region's length (or --minFinalLength if longer), haploflow's own default of 500 drops amplicon contigs");
+		setUp.setOption(filter_, "--haploflowFilter", "haploflow --filter (minimum contig length); 0 (default) uses the region's length (or --minFinalLength if longer): haploflow's own default of 500 drops amplicon contigs, and a lower one lets through short fragments that mark a region partial");
 		setUp.setOption(extraOptions_, "--extraHaploflowOptions", "extra haploflow options, e.g. --extraHaploflowOptions=\"--strict 1\"");
 	}
 	void requirePrograms() const override {
@@ -1002,7 +1003,7 @@ public:
 		cmd << "cd " << input.workDir_ << " && cat " << njh::conToStr(readFiles, " ") << " > haploflowReads.fastq"
 				<< " && haploflow --read-file haploflowReads.fastq --out haploflowOut"
 				<< " --k " << kmerLength_
-				<< " --filter " << defaultMinContigLen(filter_, input)
+				<< " --filter " << (filter_ > 0 ? filter_ : std::max(input.minFinalLength_, input.minRegionLen_))
 				<< " --log haploflowLog.txt"
 				<< " " << extraOptions_
 				<< " > " << log << " 2>&1";
@@ -1117,7 +1118,7 @@ public:
 	[[nodiscard]] std::string name() const override { return "PenguiN"; }
 	void setOptions(seqSetUp & setUp) override {
 		setUp.setOption(numThreads_, "--penguinNumThreads", "penguin --threads (penguin's own default is every core)");
-		setUp.setOption(minContigLen_, "--penguinMinContigLen", "penguin --min-contig-len; 0 (default) uses the region's length (or --minFinalLength if longer), penguin's own default of 1000 drops amplicon contigs");
+		setUp.setOption(minContigLen_, "--penguinMinContigLen", "penguin --min-contig-len; 0 (default) uses --minFinalLength, penguin's own default of 1000 drops amplicon contigs");
 		setUp.setOption(extraOptions_, "--extraPenguinOptions", "extra penguin nuclassemble options");
 	}
 	void requirePrograms() const override {
@@ -1238,6 +1239,81 @@ int programWrappersAssembleOnPathWeaverRunner::runVelvetOptimizerAndMetaVelvetOn
 int programWrappersAssembleOnPathWeaverRunner::runMHM2OnPathWeaverRegions(const njh::progutils::CmdArgs & inputCommands) {
 	MHM2Adapter adapter;
 	return runOtherAssemblerOnRegions(inputCommands, adapter);
+}
+
+
+//the same assemblers on the k-mer sets of a unique k-mer extraction, see runOtherAssemblerOnKmerSets()
+int programWrappersAssembleOnPathWeaverRunner::runSkesaOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	SkesaAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runSauteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	SauteAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runHaploflowOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	HaploflowAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runCliqueSNVOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	CliqueSNVAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runPenguinOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	PenguinAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runMegahitOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	MegahitAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runSpadesOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	SpadesAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runUnicyclerOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	UnicyclerAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runFermiLiteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	FermiLiteAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runRayOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	RayAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runIDBAUDOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	IDBAUDAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runTrinityOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	TrinityAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runMIRAOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	MIRAAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runSavageOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	SavageAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runPolyteOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	PolyteAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runPRICEOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	PRICEAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runVelvetOptimizerAndMetaVelvetOnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	VelvetAdapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
+}
+int programWrappersAssembleOnPathWeaverRunner::runMHM2OnUniqueKmerExtraction(const njh::progutils::CmdArgs & inputCommands) {
+	MHM2Adapter adapter;
+	return runOtherAssemblerOnKmerSets(inputCommands, adapter);
 }
 
 }  // namespace njhseq

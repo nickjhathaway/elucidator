@@ -77,6 +77,11 @@ programWrappersAssembleOnPathWeaverRunner::programWrappersAssembleOnPathWeaverRu
 						addFunc("runMIRAOnUniqueKmerExtraction", runMIRAOnUniqueKmerExtraction, false),
 						addFunc("runFermiLiteOnUniqueKmerExtraction", runFermiLiteOnUniqueKmerExtraction, false),
 						addFunc("runMHM2OnUniqueKmerExtraction", runMHM2OnUniqueKmerExtraction, false),
+						addFunc("runSkesaOnUniqueKmerExtraction", runSkesaOnUniqueKmerExtraction, false),
+						addFunc("runSauteOnUniqueKmerExtraction", runSauteOnUniqueKmerExtraction, false),
+						addFunc("runHaploflowOnUniqueKmerExtraction", runHaploflowOnUniqueKmerExtraction, false),
+						addFunc("runCliqueSNVOnUniqueKmerExtraction", runCliqueSNVOnUniqueKmerExtraction, false),
+						addFunc("runPenguinOnUniqueKmerExtraction", runPenguinOnUniqueKmerExtraction, false),
 
 
             addFunc("convertAssemblyNameMeta", convertAssemblyNameMeta, false),
