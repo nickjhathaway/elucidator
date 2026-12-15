@@ -953,13 +953,14 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 	alignerObj.countEndGaps_ = false;
 
 	bool calcSpecificCoverage = false;
+	bool allowClipAtRefEnds = false;
 	comparison amountOfErrorForCoverageCalc;
 	MultiGenomeMapper::inputParameters mapperPars;
 	seqSetUp setUp(inputCommands);
 	setUp.processVerbose();
 	setUp.processDebug();
 	setUp.processComparison(amountOfErrorForCoverageCalc);
-	setUp.setOption(lzPars.coverage, "--coverage", "coverage for lastz");
+	bool coverageSet = setUp.setOption(lzPars.coverage, "--coverage", "coverage for lastz");
 	setUp.setOption(lzPars.identity, "--identity", "identity for lastz");
 	setUp.setOption(calcSpecificCoverage, "--calcSpecificCoverage", "calculate coverage of regions specific to each input reference");
 	//setUp.setOption(features, "--features", "features to look for");
@@ -970,6 +971,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
   setUp.setOption(target,  "--target", "Name of the target region to output with the report", true);
 
 	setUp.setOption(lencutOffForBowtie, "--lencutOffForBowtie", "Contigs below this length will be evaulated by bowtie instead of lastz");
+	setUp.setOption(allowClipAtRefEnds, "--allowClipAtRefEnds",
+									"A contig matches only if its best alignment covers the whole contig, apart from bases clipped where the alignment reaches the start or end of a reference sequence "
+									"(e.g. a contig running past the end of a genome made of only the expected regions). "
+									"Sets lastz --coverage to 1 unless --coverage is given, and runs bowtie2 with --local. "
+									"Adds the column clippedNotAtRefEnds to refComparisonInfo.tab.txt");
 	setUp.setOption(nBowtie2Alns, "--nBowtie2Alns", "The max number of bowtie alignments to check");
 
 	setUp.setOption(numThreads, "--numThreads", "number of cpus to use");
@@ -986,6 +992,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 	setUp.finishSetUp(std::cout);
 
 	setUp.startARunLog(setUp.pars_.directoryName_);
+	if(allowClipAtRefEnds){
+		if(!coverageSet){
+			lzPars.coverage = 1;
+		}
+	}
 
 	njh::sys::requireExternalProgramsThrow(VecStr{"bowtie2", "lastz", "samtools"});
 
@@ -1000,9 +1011,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 	gMapper.setUpGenomes();
 
 	std::unordered_map<std::string, std::string> chromosomeToGenome;
+	std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> chromLengthsByGenome;
 	{
 		for (const auto & genome : gMapper.genomes_) {
 			TwoBit::TwoBitFile treader(genome.second->fnpTwoBit_);
+			chromLengthsByGenome[genome.first] = treader.getSeqLens();
 			auto seqNames = treader.sequenceNames();
 			for(const auto & seqName : seqNames){
 				chromosomeToGenome[seqName] = genome.first;
@@ -1272,7 +1285,8 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 		njh::files::makeDir(setUp.pars_.directoryName_, njh::files::MkdirPar{genome});
 	}
 	njh::concurrent::LockableQueue<GenomeWithProgram> genomesQueue(genomesWithPrograms);
-	std::function<void()> alignToGenome = [&setUp,&genomesQueue,&gMapper,&bRunner,&tempLastzInOpts,&tempInBowtie2Opts,&lzPars,&nBowtie2Alns](){
+	const std::string bowtie2Args = njh::pasteAsStr("-k ", nBowtie2Alns, allowClipAtRefEnds ? " --local" : "");
+	std::function<void()> alignToGenome = [&setUp,&genomesQueue,&gMapper,&bRunner,&tempLastzInOpts,&tempInBowtie2Opts,&lzPars,&bowtie2Args](){
 		GenomeWithProgram gAndProgram;
 		while(genomesQueue.getVal(gAndProgram)){
 			bfs::path genomeDir = njh::files::make_path(setUp.pars_.directoryName_, gAndProgram.genome_);
@@ -1296,7 +1310,7 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 					auto seqOpts = tempInBowtie2Opts;
 					seqOpts.out_.outFilename_ = njh::files::make_path(genomeDir, "alignedSeqsBowtie2.sorted.bam");
 
-					auto runOut = bRunner.bowtie2Align(seqOpts, gMapper.genomes_.at(gAndProgram.genome_)->fnp_, njh::pasteAsStr("-k ", nBowtie2Alns));
+					auto runOut = bRunner.bowtie2Align(seqOpts, gMapper.genomes_.at(gAndProgram.genome_)->fnp_, bowtie2Args);
 					OutOptions bowtie2AlignLogOpts(njh::files::make_path(genomeDir, "bowtie2Log.json"));
 					OutputStream bowtie2AlignLogOut(bowtie2AlignLogOpts);
 					bowtie2AlignLogOut << njh::json::toJson(runOut) << std::endl;
@@ -1488,6 +1502,27 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 	}
 
 
+	// bases of a contig left out of its alignment (hard or soft clipped), not counting those clipped where the alignment
+	// reaches the start or end of its reference sequence
+	auto clippedNotAtRefEnds = [&chromLengthsByGenome](const AlignmentResults & res, const std::string & genome) -> uint32_t {
+		const auto & cigar = res.bAln_.CigarData;
+		uint32_t front = 0;
+		for (auto it = cigar.begin(); it != cigar.end() && ('H' == it->Type || 'S' == it->Type); ++it) {
+			front += it->Length;
+		}
+		uint32_t back = 0;
+		for (auto it = cigar.rbegin(); it != cigar.rend() && ('H' == it->Type || 'S' == it->Type); ++it) {
+			back += it->Length;
+		}
+		if (0 == res.gRegion_.start_) {
+			front = 0;
+		}
+		if (res.gRegion_.end_ >= chromLengthsByGenome.at(genome).at(res.gRegion_.chrom_)) {
+			back = 0;
+		}
+		return front + back;
+	};
+
 	//get best hits only
 	auto regionsExtractedOpts = SeqIOOptions::genFastaOut(njh::files::make_path(setUp.pars_.directoryName_, "bestRegions"));
 	SeqOutput extractedWriter(regionsExtractedOpts);
@@ -1504,8 +1539,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 			<< '\t' << "length"
 			<< '\t' << "program"
 			<< '\t' << "sample"
-			<< '\t' << "target"
-			<< std::endl;
+			<< '\t' << "target";
+	if(allowClipAtRefEnds){
+		comparisonOut << '\t' << "clippedNotAtRefEnds";
+	}
+	comparisonOut << std::endl;
 
 
 
@@ -1591,8 +1629,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 					<< '\t' << readLengths[results->bAln_.Name]
 					<< '\t' << program
 					<< '\t' << sample
-					<< '\t' << target
-					<< std::endl;
+					<< '\t' << target;
+			if(allowClipAtRefEnds){
+				comparisonOut << '\t' << clippedNotAtRefEnds(*results, regionNameToGenome[results->gRegion_.genBedRecordCore().toDelimStrWithExtra()]);
+			}
+			comparisonOut << std::endl;
 		}
 		++readNumber;
 	}
@@ -1681,8 +1722,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 					<< '\t' << readLengths[unmappedCount.first]
 					<< '\t' << program
 					<< '\t' << sample
-					<< '\t' << target
-					<< std::endl;
+					<< '\t' << target;
+			if(allowClipAtRefEnds){
+				comparisonOut << '\t' << "NA";
+			}
+			comparisonOut << std::endl;
 			/*
 			 * 		coveredCountsTab.addColumn(VecStr{program}, "program");
 		coveredCountsTab.addColumn(VecStr{sample}, "sample");
@@ -1711,7 +1755,11 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 		for(const auto & seqAlnResults : bestAlnResults){
 			for(const auto & genome : seqAlnResults.second){
 				for(const auto & res : genome.second){
-					if(amountOfErrorForCoverageCalc.passErrorProfile(res->comp_)){
+					bool passes = amountOfErrorForCoverageCalc.passErrorProfile(res->comp_);
+					if(passes && allowClipAtRefEnds){
+						passes = 0 == clippedNotAtRefEnds(*res, genome.first);
+					}
+					if(passes){
 						matchingContigs.emplace(res->bAln_.Name);
 						for(uint32_t pos = res->gRegion_.start_; pos <res->gRegion_.end_; ++pos){
 							simpleCoverageCounts[res->gRegion_.chrom_][pos] += 1;
