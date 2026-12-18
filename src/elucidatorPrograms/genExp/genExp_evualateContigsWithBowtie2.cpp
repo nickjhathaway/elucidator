@@ -962,6 +962,8 @@ int genExpRunner::evaluateContigsAgainstExpected(const njh::progutils::CmdArgs &
 	setUp.processComparison(amountOfErrorForCoverageCalc);
 	bool coverageSet = setUp.setOption(lzPars.coverage, "--coverage", "coverage for lastz");
 	setUp.setOption(lzPars.identity, "--identity", "identity for lastz");
+	setUp.setOption(lzPars.extraLastzArgs, "--extraLastzArgs", "Extra lastz arguments, given with an equals sign as they start with dashes, "
+			"e.g. --extraLastzArgs=\"--queryhspbest=100 --notransition --step=10\" is many times faster for repetitive contigs and genomes");
 	setUp.setOption(calcSpecificCoverage, "--calcSpecificCoverage", "calculate coverage of regions specific to each input reference");
 	//setUp.setOption(features, "--features", "features to look for");
 	setUp.setOption(alignerObj.weighHomopolymers_, "--weighHomopolymers", "weigh Homopolymers");
