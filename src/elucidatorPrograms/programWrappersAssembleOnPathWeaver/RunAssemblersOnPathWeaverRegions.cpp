@@ -902,7 +902,11 @@ public:
 		AssembledContigs ret;
 		ret.contigs_ = readContigs(njh::files::make_path(input.workDir_, "skesaContigs.fasta"));
 		ret.coverage_ = coverageFromNames(ret.contigs_, [](const std::string & name){
-			auto toks = tokenizeString(name, "_");
+			//a contig skesa closed into a circle is named "Contig_1_543.449_Circ [topology=circular]"
+			auto toks = tokenizeString(tokenizeString(name, "whitespace").front(), "_");
+			if(toks.size() > 1 && "Circ" == toks.back()){
+				toks.pop_back();
+			}
 			return njh::StrToNumConverter::stoToNum<double>(toks.back());
 		});
 		return {ret};
