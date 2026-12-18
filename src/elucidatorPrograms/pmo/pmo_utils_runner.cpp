@@ -22,7 +22,7 @@ PMOUtilsRunner::PMOUtilsRunner()
         	addFunc("crt_dup_adjusted_freqs_from_pmo", crt_dup_adjusted_freqs_from_pmo, false),
 
         },//
-        "PMOUtils") {}
+        "PMOAnalysis") {}
 
 
 int PMOUtilsRunner::read_pmo(const njh::progutils::CmdArgs & inputCommands) {

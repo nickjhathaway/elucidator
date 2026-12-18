@@ -13,6 +13,24 @@
 
 namespace njhseq {
 
+namespace {
+/**
+ * @brief list names that weren't found one per line, adding the known names that only differ by case since that's an easy difference to miss
+ */
+std::string listMissingNames(const std::set<std::string> & missing_names, const std::unordered_map<std::string, uint32_t> & known_names) {
+  std::stringstream ss;
+  for (const auto & missing_name : missing_names) {
+    ss << missing_name;
+    for (const auto & known_name : known_names) {
+      if (njh::strToLowerRet(known_name.first) == njh::strToLowerRet(missing_name)) {
+        ss << " (there is " << known_name.first << ", which only differs by case)";
+      }
+    }
+    ss << "\n";
+  }
+  return ss.str();
+}
+} // namespace
 
 int ampliconAnalysisRunner::sraMetaToJson(const njh::progutils::CmdArgs &inputCommands) {
   OutOptions outOpts("", ".json");
@@ -743,6 +761,7 @@ int ampliconAnalysisRunner::specimenLibraryInfoFileToJson(const njh::progutils::
     //read in
     VecStr library_sample_names;
     VecStr multiple_library_sample_names;
+    std::set<std::string> missing_specimen_names;
     for (const auto & row : reader) {
       std::string library_sample_name = row[reader.getColPos("library_sample_name")];
       if (njh::in(library_sample_name, library_sample_names)) {
@@ -756,7 +775,12 @@ int ampliconAnalysisRunner::specimenLibraryInfoFileToJson(const njh::progutils::
         if (colName == "library_sample_name") {
           librarySampleJson[colName] = row[reader.getColPos(colName)];
         } else if (colName == "specimen_name") {
-          librarySampleJson["specimen_id"] = specimen_name_indexes[row[reader.getColPos(colName)]];
+          const auto & specimen_name = row[reader.getColPos(colName)];
+          if (njh::in(specimen_name, specimen_name_indexes)) {
+            librarySampleJson["specimen_id"] = specimen_name_indexes.at(specimen_name);
+          } else {
+            missing_specimen_names.emplace(specimen_name);
+          }
         } else if ( njh::in(colName, plateInfoCols)) {
           //do nothing
         } else {
@@ -784,6 +808,12 @@ int ampliconAnalysisRunner::specimenLibraryInfoFileToJson(const njh::progutils::
         librarySampleJson["library_prep_plate_info"] = plateJson;
       }
       library_sample_info.append(librarySampleJson);
+    }
+    if (!missing_specimen_names.empty()) {
+      std::stringstream ss;
+      ss << __FILE__ << " " << __LINE__ << " " << __PRETTY_FUNCTION__ << ", error " << "missing the following specimens found in " << libraryInfoFnp << " from " << specimenInfoFnp << "\n";
+      ss << listMissingNames(missing_specimen_names, specimen_name_indexes);
+      throw std::runtime_error{ss.str()};
     }
     if (!multiple_library_sample_names.empty()) {
       std::stringstream ss;
@@ -968,6 +998,7 @@ int ampliconAnalysisRunner::finalClustersFileToJson(const njh::progutils::CmdArg
 
 
   std::map<std::string, std::vector<std::shared_ptr<seqInfo>>> popSeqsByTarget;
+  std::set<std::string> missing_library_sample_names;
 
   //representative_microhaplotypes
   {
@@ -976,6 +1007,10 @@ int ampliconAnalysisRunner::finalClustersFileToJson(const njh::progutils::CmdArg
     //read in
     while (reader.getNextRow(row)) {
       bool found = false;
+      const std::string & sampleName = row[reader.header_.getColPos(sampleIDCol)];
+      if (njh::notIn(sampleName, library_sample_indexes)) {
+        missing_library_sample_names.emplace(sampleName);
+      }
       const std::string & tarName = row[reader.header_.getColPos(targetIDCol)];
       std::shared_ptr<seqInfo> currentSeq = std::make_shared<seqInfo>("", row[reader.header_.getColPos(seqCol)]);
       currentSeq->cnt_ = 1;
@@ -990,6 +1025,12 @@ int ampliconAnalysisRunner::finalClustersFileToJson(const njh::progutils::CmdArg
         popSeqsByTarget[tarName].emplace_back(currentSeq);
       }
     }
+  }
+  if (!missing_library_sample_names.empty()) {
+    std::stringstream ss;
+    ss << __PRETTY_FUNCTION__ << " " << __FILE__ << " " << __LINE__ << ", error " << "missing the following library samples found in " << finalClustersFnp << " from " << library_sample_info_fnp << "\n";
+    ss << listMissingNames(missing_library_sample_names, library_sample_indexes);
+    throw std::runtime_error{ss.str()};
   }
   {
     VecStr missingTargetNames;
@@ -1066,14 +1107,14 @@ int ampliconAnalysisRunner::finalClustersFileToJson(const njh::progutils::CmdArg
     }
     for (const auto & samp : detectedMhaps) {
       Json::Value samp_info;
-      samp_info["library_sample_id"] = library_sample_indexes[samp.first];
+      samp_info["library_sample_id"] = library_sample_indexes.at(samp.first);
       for (const auto & tar : samp.second) {
         Json::Value tar_info;
         tar_info["mhaps_target_id"] = popSeqsByTargetIndex[tar.first];
         tar_info["mhaps"] = tar.second;
         samp_info["target_results"].append(tar_info);
       }
-      map_detected_microhaplotypes[sample_to_bio_run_id_map[samp.first]]["library_samples"].append(samp_info);
+      map_detected_microhaplotypes[sample_to_bio_run_id_map.at(samp.first)]["library_samples"].append(samp_info);
     }
   }
   for (const auto & detected_microhaplotypes : map_detected_microhaplotypes) {
@@ -1268,7 +1309,7 @@ int ampliconAnalysisRunner::extractedTarAmpInfoFileToJson(const njh::progutils::
           // Json::Value reversePrimers;
           Json::Value reversePrimer;
           reversePrimer["seq"] = row[reader.header_.getColPos("Rev_primer")];
-          reversePrimer["location"] = fprimer.toJsonLocationOnly();
+          reversePrimer["location"] = rprimer.toJsonLocationOnly();
           reversePrimer["location"]["genome_id"] = 0;
           // reversePrimers.append(reversePrimer);
           tarInfo["reverse_primer"] = reversePrimer;
